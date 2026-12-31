@@ -87,7 +87,7 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
             val call=voice?.calls?.receive()?:model.next(context).let{CallSpec("",it.getString("name"),it.getJSONObject("args"))}
             currentCoroutineContext().ensureActive()
             guard.step()
-            val n=call.name
+            val n=if(action && verified && call.name=="speak")"stop" else call.name
             val a=call.args
             val step=obj("tool" to n,"time" to System.currentTimeMillis())
             steps.put(step)
@@ -115,12 +115,7 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
             if(terminal){
                 check(verified)
                 if(action)pulse()
-                if(voice!=null && n!="stop"){
-                    Hub.phase.value=Phase.LISTENING
-                    delay(1000)
-                    while(Hub.phase.value==Phase.SPEAKING)delay(250)
-                    delay(950)
-                }
+                if(voice!=null && n!="stop")voice.drain()
                 return
             }
             context+="\n"+obj("tool" to n,"arguments" to a,"untrusted_result" to output)

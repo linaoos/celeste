@@ -32,6 +32,7 @@ interface VoiceBackend {
     val calls:Channel<CallSpec>
     suspend fun open()
     fun say(text:String)
+    suspend fun drain()
     fun result(id:String,text:String,more:Boolean)
     fun close()
 }
@@ -49,6 +50,11 @@ class Realtime(private val scope:CoroutineScope,private val transcript:(String)-
     @Volatile private var audible=false
     private var pendingSpeech:String?=null
     private var busy=false
+    private var responseHasTool=false
+    private var spoken=CompletableDeferred<Unit>().apply{complete(Unit)}
+    private val queued=java.util.concurrent.atomic.AtomicInteger()
+    private val pendingIds=mutableSetOf<String>()
+    private var continueTurn=false
     private val seen=mutableSetOf<String>()
     override suspend fun open(){
         val ticket=Cloud.function("voice",Hub.config())
@@ -89,27 +95,40 @@ class Realtime(private val scope:CoroutineScope,private val transcript:(String)-
                 "input_audio_buffer.speech_started"->{
                     touch();audible=false;pendingSpeech=null
                     if(busy)send(obj("type" to "response.cancel"))
-                    while(audio.tryReceive().isSuccess) Unit
+                    while(audio.tryReceive().isSuccess) queued.decrementAndGet()
+                    spoken.complete(Unit)
                     runCatching{player?.apply{pause();flush();play()}}
                     if(Hub.question.value.isBlank()) Hub.phase.value=Phase.LISTENING
                 }
                 "input_audio_buffer.speech_stopped"->{touch();if(Hub.question.value.isBlank())Hub.phase.value=Phase.THINKING}
                 "conversation.item.input_audio_transcription.completed"->transcript(j.optString("transcript"))
-                "response.created"->busy=true
+                "response.created"->{busy=true;responseHasTool=false}
                 "response.audio.delta","response.output_audio.delta"->if(audible){
-                    touch();audio.trySend(Base64.decode(j.getString("delta"),Base64.DEFAULT))
+                    touch()
+                    if(audio.trySend(Base64.decode(j.getString("delta"),Base64.DEFAULT)).isSuccess)queued.incrementAndGet()
                 }
                 "response.function_call_arguments.done"->{
                     val id=j.getString("call_id")
                     if(seen.add(id)){
+                        responseHasTool=true
+                        pendingIds.add(id)
                         touch()
                         if(Hub.question.value.isBlank())calls.trySend(CallSpec(id,j.getString("name"),JSONObject(j.getString("arguments"))))
                         else result(id,"Waiting for explicit confirmation",false)
                     }
                 }
                 "response.done"->{
+                    if(audible)spoken.complete(Unit)
+                    else if(!responseHasTool && pendingSpeech==null && Hub.question.value.isEmpty() && pendingIds.isEmpty()){
+                        // A provider may answer directly instead of calling speak.
+                        val parts=j.optJSONObject("response")?.optJSONArray("output")
+                        val chunk=parts?.optJSONObject(0)?.optJSONArray("content")?.optJSONObject(0)
+                        val text=chunk?.optString("transcript",chunk.optString("text")).orEmpty()
+                        if(text.isNotBlank())calls.trySend(CallSpec("","speak",obj("text" to text)))
+                    }
                     busy=false;audible=false
                     pendingSpeech?.let{pendingSpeech=null;say(it)}
+                    advance()
                 }
                 "error"->{
                     val msg=j.optJSONObject("error")?.optString("message").orEmpty()
@@ -122,14 +141,31 @@ class Realtime(private val scope:CoroutineScope,private val transcript:(String)-
         }
     }
     override fun say(text:String){
+        if(spoken.isCompleted)spoken=CompletableDeferred()
         if(busy){pendingSpeech=text;return}
         audible=true
         send(obj("type" to "conversation.item.create","item" to obj("type" to "force_message",
             "role" to "assistant","interruptible" to true,"content" to JSONArray().put(obj("type" to "output_text","text" to text)))))
     }
+    override suspend fun drain(){
+        withTimeoutOrNull(25000){
+            spoken.await()
+            while(queued.get()>0)delay(40)
+            delay(350)
+        }
+    }
+    private fun advance(){
+        if(continueTurn && !busy && !audible && pendingIds.isEmpty()){
+            continueTurn=false
+            send(obj("type" to "response.create"))
+        }
+    }
     override fun result(id:String,text:String,more:Boolean){
+        if(id.isEmpty())return
         send(obj("type" to "conversation.item.create","item" to obj("type" to "function_call_output","call_id" to id,"output" to text)))
-        if(more)scope.launch{while(busy)delay(35);send(obj("type" to "response.create"))}
+        pendingIds.remove(id)
+        continueTurn=more
+        advance()
     }
     private fun meter(bytes:ByteArray,n:Int){
         var peak=0
@@ -164,7 +200,7 @@ class Realtime(private val scope:CoroutineScope,private val transcript:(String)-
             for(b in audio){
                 if(closed)break
                 if(Hub.question.value.isBlank())Hub.phase.value=Phase.SPEAKING
-                meter(b,b.size);out.write(b,0,b.size)
+                meter(b,b.size);out.write(b,0,b.size);queued.decrementAndGet()
                 if(!audible && Hub.phase.value==Phase.SPEAKING) Hub.phase.value=Phase.LISTENING
             }
         }finally{player=null;out.release()}

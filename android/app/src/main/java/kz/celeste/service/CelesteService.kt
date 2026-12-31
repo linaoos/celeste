@@ -117,7 +117,7 @@ class CelesteService:LifecycleService(),SavedStateRegistryOwner {
                 if(instance===this@CelesteService)idle()
                 jobs.launch{a.persist(status)}
             }
-        }.also{ }
+        }
         job?.start()
     }
     override fun onDestroy(){

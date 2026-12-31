@@ -3,12 +3,15 @@ package kz.celeste.ui
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.*
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kz.celeste.agent.Agent
+import kotlinx.coroutines.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,9 +36,30 @@ class MainActivity:ComponentActivity(){
     private var page by mutableIntStateOf(0)
     private var tick by mutableIntStateOf(0)
     private var error by mutableStateOf("")
+    private var chat:Job?=null
+    private var localAgent:Agent?=null
+    private fun cancelCommand(){chat?.cancel();CelesteService.instance?.abort()}
+    private fun sendText(input:String){
+        if(Policy.stop(input)){cancelCommand();return}
+        Hub.message("› "+input)
+        if(mic() && Settings.canDrawOverlays(this)){service("TEXT",input);return}
+        val a=Agent(Cloud,null,{false},{},{_,_->})
+        localAgent=a
+        chat=lifecycleScope.launch{
+            var status="ok"
+            try{withTimeout(90000){a.run(input)}}
+            catch(e:CancellationException){status="stopped"}
+            catch(e:Exception){status="error";error=e.message.orEmpty()}
+            finally {
+                localAgent=null
+                Hub.phase.value=Phase.IDLE
+                lifecycleScope.launch{a.persist(status)}
+            }
+        }
+    }
     private val request=registerForActivityResult(ActivityResultContracts.RequestPermission()){tick++}
     override fun onResume(){super.onResume();tick++}
-    private fun mic()=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==0
+    private fun mic()=checkSelfPermission(Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED
     private fun service(action:String,input:String=""){
         if(!mic()||!Settings.canDrawOverlays(this)){
             page=2;error=tr("Нужны микрофон и оверлей","Microphone and overlay required");return
@@ -43,8 +67,8 @@ class MainActivity:ComponentActivity(){
         runCatching{startForegroundService(Intent(this,CelesteService::class.java).setAction(action).putExtra("input",input))}
             .onFailure{error=it.javaClass.simpleName}
     }
-    override fun onCreate(state:Bundle?){
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
         setContent{
             val logged by Cloud.logged.collectAsState()
             val prefs by Hub.prefs.collectAsState()
@@ -67,7 +91,7 @@ class MainActivity:ComponentActivity(){
                         }
                         if(q.isNotBlank())Panel{
                             Text(q)
-                            Row{listOf(true,false).forEach{yes->TextButton({CelesteService.instance?.confirm(yes)}){
+                            Row{listOf(true,false).forEach{yes->TextButton({localAgent?.confirm(yes)?:CelesteService.instance?.confirm(yes)}){
                                 Text(if(yes)tr("Да","Yes") else tr("Нет","No"))
                             }}}
                         }
@@ -95,11 +119,10 @@ class MainActivity:ComponentActivity(){
                                 OutlinedTextField(text,{text=it},Modifier.fillMaxWidth(),placeholder={Text(tr("Спросите Celeste","Ask Celeste"))},maxLines=4)
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     Button({
-                                        if(Policy.stop(text))CelesteService.instance?.abort()
-                                        else {Hub.message("› "+text);service("TEXT",text.trim())}
+                                        sendText(text.trim())
                                         text=""
                                     },enabled=text.isNotBlank() && (phase==Phase.IDLE || Policy.stop(text))){Text(tr("Отправить","Send"))}
-                                    OutlinedButton({if(phase==Phase.IDLE)service("VOICE") else CelesteService.instance?.abort()}){
+                                    OutlinedButton({if(phase==Phase.IDLE)service("VOICE") else cancelCommand()}){
                                         Text(if(phase==Phase.IDLE)tr("Микрофон","Mic") else tr("Стоп","Stop"))
                                     }
                                 }
@@ -159,7 +182,7 @@ class MainActivity:ComponentActivity(){
     @Composable private fun Permissions(){
         val connected by Screen.current.collectAsState()
         val running by Hub.running.collectAsState()
-        val uri=Uri.parse("package:"+packageName)
+        val uri=("package:"+packageName).toUri()
         fun go(i:Intent){runCatching{startActivity(i)}.onFailure{error="Settings unavailable"}}
         Text(tr("После запуска звук команды и запрошенный текст экрана передаются в Grok. Не включайте доступ без согласия.","Voice commands and requested screen text go to Grok. Enable access only if you agree."))
         key(tick){

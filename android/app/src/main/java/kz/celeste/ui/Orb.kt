@@ -29,6 +29,8 @@ class Orb(private val context:Context,owner:LifecycleOwner,saved:SavedStateRegis
         setViewTreeLifecycleOwner(owner)
         setViewTreeSavedStateRegistryOwner(saved)
         setContent{Sphere()}
+        contentDescription="Celeste"
+        setOnClickListener{press()}
         var x0=0f;var y0=0f;var sx=0;var sy=0;var drag=false
         setOnTouchListener{_,e->
             when(e.actionMasked){
@@ -43,7 +45,7 @@ class Orb(private val context:Context,owner:LifecycleOwner,saved:SavedStateRegis
                         wm.updateViewLayout(this,params)
                     }
                 }
-                MotionEvent.ACTION_UP->if(!drag)press()
+                MotionEvent.ACTION_UP->if(!drag)performClick()
             }
             true
         }
