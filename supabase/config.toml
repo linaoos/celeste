@@ -1,0 +1,8 @@
+project_id = "celeste"
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+[functions.celeste-voice]
+verify_jwt = false
+[functions.celeste-chat]
+verify_jwt = false

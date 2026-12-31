@@ -1,0 +1,17 @@
+local.properties
+*.ppn
+*.jks
+*.keystore
+*.p12
+*.pem
+.env*
+.gradle/
+.kotlin/
+.idea/
+build/
+*.iml
+*.apk
+*.aab
+supabase/.temp/
+*.log
+.DS_Store
