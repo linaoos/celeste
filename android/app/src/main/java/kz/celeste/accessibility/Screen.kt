@@ -43,7 +43,7 @@ class Screen:AccessibilityService(){
         startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return pkg
     }
-    data class View(val pkg:String,val snapshot:String,val layout:String,val nodes:List<Node>)
+    data class View(val pkg:String,val snapshot:String,val layout:String,val items:List<Triple<String,Int,Int>>,val nodes:List<Node>)
     fun read():View {
         unlocked()
         val root=rootInActiveWindow?:error("No window")
@@ -60,15 +60,15 @@ class Screen:AccessibilityService(){
         visit(root,0)
         val labels=nodes.flatMap{listOfNotNull(it.text,it.contentDescription)}.map{it.toString().take(160)}
         val rect=Rect()
-        val lines=nodes.mapNotNull{n->
+        val items=nodes.mapNotNull{n->
             val t=listOfNotNull(n.text,n.contentDescription).joinToString(" | "){s->s.toString().take(120)}
             if(t.isBlank() && !n.isEditable)null else {
                 n.getBoundsInScreen(rect)
-                t+(if(n.isEditable)" [input]" else if(n.isClickable)" [btn]" else "")+" @"+rect.centerX()+","+rect.centerY()
+                Triple(t+(if(n.isEditable)" [input]" else if(n.isClickable)" [btn]" else ""),rect.centerX(),rect.centerY())
             }
-        }.distinct()
-        return View(pkg,pkg+"\n"+labels.distinct().joinToString("\n").take(3500),
-            pkg+"\n"+lines.joinToString("\n").take(5000),nodes)
+        }.distinct().take(120)
+        val layout=pkg+"\n"+items.mapIndexed{i,t->"["+(i+1)+"] "+t.first+" @"+t.second+","+t.third}.joinToString("\n")
+        return View(pkg,pkg+"\n"+labels.distinct().joinToString("\n").take(3500),layout,items,nodes)
     }
     suspend fun shot():Pair<String,String>? {
         read()
