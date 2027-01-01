@@ -148,6 +148,27 @@ export default function SettingsPage() {
             >
               {t(lang, "telegramConnect")}
             </button>
+            {connection && (
+              <button
+                type="button"
+                className="mt-2 rounded-full px-4 py-2 text-mute"
+                data-testid="telegram-disconnect"
+                onClick={() => {
+                  const previous = connection;
+                  setError("");
+                  setConnection(null);
+                  const supabase = createClient();
+                  void supabase.rpc("delete_connection", { p_provider: "telegram" }).then(({ error: rpcError }) => {
+                    if (rpcError) {
+                      setConnection(previous);
+                      setError(t(lang, "deleteFail"));
+                    }
+                  });
+                }}
+              >
+                {t(lang, "telegramDisconnect")}
+              </button>
+            )}
           </div>
           <div className="mt-3 space-y-2">
             {["Почта", "Slack", "GitHub"].map((name) => (
