@@ -59,7 +59,7 @@ export function Sidebar({
   useEffect(() => {
     if (preview) return;
     const supabase = createClient();
-    void supabase.auth.getUser().then(({ data }) => {
+    void supabase.auth.getUser().then(({ data }: { data: { user: { email?: string } | null } }) => {
       setEmail(data.user?.email ?? "");
     });
   }, [preview]);

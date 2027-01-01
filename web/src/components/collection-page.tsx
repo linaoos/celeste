@@ -43,7 +43,7 @@ export function CollectionPage({
       .from(table)
       .select("*")
       .order("created_at", { ascending: false })
-      .then(({ data }) => {
+      .then(({ data }: { data: Record<string, unknown>[] | null }) => {
         setRows(
           (data ?? []).map((row: Record<string, unknown>) => ({
             id: String(row.id),

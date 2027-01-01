@@ -169,7 +169,8 @@ export async function searchMessageChatIds(query: string): Promise<string[]> {
   if (!needle) return [];
   const supabase = createClient();
   const { data } = await supabase.from("web_messages").select("chat_id").ilike("content", `%${needle}%`).limit(80);
-  return [...new Set((data ?? []).map((row: { chat_id: string }) => row.chat_id))];
+  const ids = ((data ?? []) as Array<{ chat_id: string }>).map((row) => row.chat_id);
+  return [...new Set(ids)];
 }
 
 export async function listLibraryMessages(): Promise<MessageRow[]> {
@@ -181,7 +182,7 @@ export async function listLibraryMessages(): Promise<MessageRow[]> {
     .limit(200);
   const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
   return rows.filter((row) => {
-    const saved = row.payload.saved === true;
+    const saved = (row.payload as Record<string, unknown>).saved === true;
     return saved || row.kind === "image" || row.kind === "file";
   });
 }
