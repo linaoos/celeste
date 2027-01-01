@@ -6,11 +6,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
     <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
     <application android:label="Ybot" android:icon="@drawable/ybot" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".ui.MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
+        <receiver android:name=".notify.NoticeReceiver" android:exported="false"/>
         <service android:name=".service.CelesteService" android:foregroundServiceType="microphone" android:exported="false"/>
         <service android:name=".accessibility.Screen" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Celeste">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

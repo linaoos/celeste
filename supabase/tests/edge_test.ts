@@ -7,6 +7,7 @@ Deno.test("owner gate, token and tool response", async () => {
   const network = globalThis.fetch;
   const values = new Map<string, string>([
     ["SUPABASE_URL", "https://auth.invalid"],
+    ["SUPABASE_ANON_KEY", "anon"],
     ["CELESTE_OWNER_ID", "fixture"],
     ["GROK_API_KEY", "test-only"],
   ]);
@@ -27,6 +28,9 @@ Deno.test("owner gate, token and tool response", async () => {
       if (String(url).endsWith("/auth/v1/user")) {
         return Response.json({ id: identity });
       }
+      if (String(url).includes("/rest/v1/settings")) {
+        return Response.json([{ premium: false, phone_colleague: "a" }]);
+      }
       upstream++;
       const payload = JSON.parse(String(init?.body));
       if (String(url).endsWith("/client_secrets")) {
@@ -38,11 +42,14 @@ Deno.test("owner gate, token and tool response", async () => {
           output: [{ content: [{ text: "test result" }] }],
         });
       }
+      const names = payload.tools.map((t: { name: string }) => t.name);
+      check(!names.includes("open_app"));
+      check(names.includes("show_visual"));
       return Response.json({
         output: [{
           type: "function_call",
-          name: "get_screen",
-          arguments: "{}",
+          name: "speak",
+          arguments: "{\"text\":\"ok\"}",
         }],
       });
     };
@@ -62,10 +69,11 @@ Deno.test("owner gate, token and tool response", async () => {
     check((await post({})).status === 403);
     check(upstream === 0);
     identity = "fixture";
-    const ticket = await (await post({})).json();
-    check(ticket.tools.length === 11 && ticket.value === "fixture");
+    const ticket = await (await post({ core: true, screen: true, colleague_id: "a" })).json();
+    check(ticket.value === "fixture");
+    check(!ticket.tools.some((t: { name: string }) => t.name === "open_app"));
     serve(false);
-    check((await (await post({ input: "test" })).json()).name === "get_screen");
+    check((await (await post({ core: true, input: "test", screen: true, colleague_id: "a" })).json()).name === "speak");
     check(
       (await (await post({ search: "test" })).json()).args.text ===
         "test result",
