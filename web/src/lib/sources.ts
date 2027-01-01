@@ -13,7 +13,7 @@ export function domainOf(url: string) {
 }
 
 export function faviconUrl(domain: string) {
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+  return `/api/favicon?domain=${encodeURIComponent(domain)}`;
 }
 
 export function sourcesLabel(count: number, lang: "ru" | "en") {

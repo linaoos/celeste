@@ -82,6 +82,25 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   expect(hydration, hydration.join("\n")).toEqual([]);
 });
 
+test("a sources reply has no console errors", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await signUp(page);
+  await page.getByRole("button", { name: "Пропустить" }).click();
+  await page.waitForURL(/\/chat/);
+  await page.getByPlaceholder("Напишите сообщение…").fill("Какая сегодня дата? Коротко, с веб-поиском.");
+  await page.getByLabel("Отправить").click();
+  await expect(page.getByTestId("sources-pill").last()).toBeVisible({ timeout: 90_000 });
+  await page.getByTestId("sources-pill").last().click();
+  await expect(page.getByTestId("sources-sheet")).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
 test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page);
