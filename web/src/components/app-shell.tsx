@@ -1,6 +1,6 @@
 "use client";
 
-import { Menu, MoreVertical, SquarePen } from "lucide-react";
+import { Menu, MessageSquareQuote, MoreVertical, SquarePen } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -9,6 +9,8 @@ import { BotSheet, botWithMascot } from "./bot-sheet";
 import { Composer } from "./composer";
 import { Mascot, type MascotMood } from "./mascot";
 import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
+import { SourcesPanel } from "./sources-pill";
+import { readSources, type SourceRef } from "@/lib/sources";
 import { ApprovalCard } from "./approval-card";
 import { BackButton } from "./back-button";
 import { QuestionCard } from "./question-card";
@@ -75,6 +77,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const [voiceNote, setVoiceNote] = useState<VoiceNote>({ kind: "idle" });
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [quote, setQuote] = useState("");
+  const [quoteAt, setQuoteAt] = useState<{ top: number; left: number } | null>(null);
+  const [openSources, setOpenSources] = useState<SourceRef[] | null>(null);
   const [lightbox, setLightbox] = useState("");
   const [artifact, setArtifact] = useState("");
   const [sheet, setSheet] = useState<"add" | "edit" | null>(null);
@@ -101,6 +106,30 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, question, busy]);
+
+  useEffect(() => {
+    function placeQuote() {
+      const selection = window.getSelection();
+      const text = selection?.toString().trim() ?? "";
+      if (!selection || selection.rangeCount === 0 || text.length < 2) {
+        setQuoteAt(null);
+        return;
+      }
+      const node = selection.anchorNode;
+      const root = node instanceof Element ? node.closest("[data-quote-root]") : node?.parentElement?.closest("[data-quote-root]");
+      if (!root) {
+        setQuoteAt(null);
+        return;
+      }
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      setQuoteAt({
+        top: Math.max(8, rect.top - 44),
+        left: Math.min(window.innerWidth - 140, Math.max(8, rect.left)),
+      });
+    }
+    document.addEventListener("selectionchange", placeQuote);
+    return () => document.removeEventListener("selectionchange", placeQuote);
+  }, []);
 
   useEffect(() => {
     if (preview || !activeChat || busy) return;
@@ -282,6 +311,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         }
       }
       const payload: Record<string, unknown> = {};
+      if (quote) payload.quote = quote;
       if (attached) {
         payload.name = attached.name;
         payload.mime = attached.type;
@@ -302,7 +332,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         payload,
       });
       setMessages((prev) => [...prev, user]);
-      const prompt = fileText ? `${text}\n\nФайл ${attached?.name}:\n${fileText}` : text;
+      const quoted = quote ? `> ${quote}\n\n${text}` : text;
+      const prompt = fileText ? `${quoted}\n\nФайл ${attached?.name}:\n${fileText}` : quoted;
+      setQuote("");
       await runTurn(chatId, prompt, attached, abortRef.current.signal);
       setChats(await listChats());
     } catch (error) {
@@ -322,9 +354,13 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   }
 
   async function runTurn(chatId: string, text: string, file: File | undefined, signal: AbortSignal) {
-    const history = [...messages, { content: text, role: "user" as const }]
+    const history = [...messages, { content: text, role: "user" as const, payload: {} }]
       .slice(-12)
-      .map((item) => `${item.role}: ${item.content}`)
+      .map((item) => {
+        const citedQuote = item.payload && "quote" in item.payload && typeof item.payload.quote === "string" ? item.payload.quote : "";
+        const cited = item.role === "user" && citedQuote ? `> ${citedQuote}\n${item.content}` : item.content;
+        return `${item.role}: ${cited}`;
+      })
       .join("\n");
     let image = "";
     if (file && file.type.startsWith("image/")) image = await fileToJpeg(file);
@@ -394,7 +430,15 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       return;
     }
     if (streamed.status < 400 && streamed.text.trim()) {
-      await push(chatId, "assistant", streamed.text.trim());
+      const sources = streamed.sources?.length ? streamed.sources : readSources(streamed.sources);
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "text",
+        content: streamed.text.trim(),
+        payload: sources.length ? { sources } : {},
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       return;
     }
     await push(chatId, "system", t(lang, "chatError"));
@@ -493,10 +537,18 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setBusy(true);
     abortRef.current = new AbortController();
     try {
-      await runTurn(item.chat_id, previousUser.content, undefined, abortRef.current.signal);
+      const cited = typeof previousUser.payload.quote === "string" ? `> ${previousUser.payload.quote}\n\n${previousUser.content}` : previousUser.content;
+    await runTurn(item.chat_id, cited, undefined, abortRef.current.signal);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function rateMessage(item: MessageRow, value: "up" | "down") {
+    const feedback = item.payload.feedback === value ? null : value;
+    const payload = { ...item.payload, feedback };
+    setMessages((prev) => prev.map((row) => (row.id === item.id ? { ...row, payload } : row)));
+    if (!preview) await updateMessage(item.id, item.content, payload);
   }
 
   async function saveMessage(item: MessageRow) {
@@ -692,9 +744,6 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           )}
           <div className="flex flex-1 flex-col items-center">
             <Mascot bot={bot} size={52} mood={mood} />
-            <button type="button" onClick={() => setSheet("edit")} className="mt-1 rounded-full bg-panel px-3 py-0.5 text-[13px]" data-testid="bot-name">
-              {bot.name}
-            </button>
           </div>
           <button type="button" onClick={() => setSheet("edit")} className="grid h-10 w-10 place-items-center rounded-full bg-panel" aria-label="more">
             <MoreVertical size={18} />
@@ -750,8 +799,10 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
               onCancelEdit={() => setEditingId(null)}
               onRegenerate={(row) => void regenerate(row)}
               onSave={(row) => void saveMessage(row)}
+              onFeedback={(row, value) => void rateMessage(row, value)}
               onPreview={setArtifact}
               onImage={setLightbox}
+              onSources={setOpenSources}
             />
             )
           ))}
@@ -801,6 +852,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           busy={busy}
           listening={voiceNote.kind === "listening"}
           pendingFile={pendingFile}
+          quote={quote}
+          onClearQuote={() => setQuote("")}
           onSend={(text, file) => void send(text, file)}
           onAttach={(file) => setPendingFile(file)}
           onClearFile={() => setPendingFile(null)}
@@ -810,6 +863,25 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           onVoice={() => void startVoice()}
         />
       </section>
+      {quoteAt && (
+        <button
+          type="button"
+          data-testid="quote-selection"
+          className="fixed z-30 flex items-center gap-1 rounded-full bg-raised px-3 py-2 text-[13px] shadow-[var(--shadow-sheet)]"
+          style={{ top: quoteAt.top, left: quoteAt.left }}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const text = window.getSelection()?.toString().trim() ?? "";
+            if (text) setQuote(text.slice(0, 500));
+            setQuoteAt(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+        >
+          <MessageSquareQuote size={16} />
+          {t(lang, "quote")}
+        </button>
+      )}
+      {openSources && <SourcesPanel lang={lang} sources={openSources} onClose={() => setOpenSources(null)} />}
       {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} downloadLabel={t(lang, "download")} />}
       {artifact && <ArtifactPanel lang={lang} code={artifact} onClose={() => setArtifact("")} />}
       {sheet === "add" && (

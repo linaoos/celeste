@@ -1,3 +1,5 @@
+import { collectSources, stripCitationMarkers } from "./sources.ts";
+
 const env = (name: string) => Deno.env.get(name) ?? "";
 
 type Json = Record<string, unknown>;
@@ -28,12 +30,62 @@ type Limits = {
   run_timeout_seconds: number;
 };
 
+type UsedSecret = { name: string; value: string };
+
+function secretForms(value: string) {
+  const forms = new Set<string>([value]);
+  try {
+    forms.add(encodeURIComponent(value));
+  } catch {
+    // Keep the raw value when it cannot be URL-encoded.
+  }
+  try {
+    forms.add(btoa(value));
+    forms.add(btoa(unescape(encodeURIComponent(value))));
+  } catch {
+    // Keep the raw value when it cannot be base64-encoded.
+  }
+  return [...forms].filter((item) => item.length >= 4).sort((a, b) => b.length - a.length);
+}
+
+function redactText(text: string, secrets: UsedSecret[]) {
+  let next = text;
+  for (const secret of secrets) {
+    const hidden = "[скрыто: " + secret.name + "]";
+    for (const form of secretForms(secret.value)) next = next.split(form).join(hidden);
+  }
+  return next;
+}
+
+function redactValue(value: unknown, secrets: UsedSecret[]): unknown {
+  if (typeof value === "string") return redactText(value, secrets);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets));
+  if (value && typeof value === "object") {
+    const next: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (/^(authorization|cookie|x-api-key|api-key)$/i.test(key) && typeof item === "string") {
+        const redacted = redactText(item, secrets);
+        next[key] = redacted === item ? "[скрыто]" : redacted;
+      } else next[key] = redactValue(item, secrets);
+    }
+    return next;
+  }
+  return value;
+}
+
+async function rememberSecret(userId: string, name: string, secrets: UsedSecret[]) {
+  if (!name || secrets.some((item) => item.name === name)) return;
+  const value = await rpc<string | null>("routine_read_user_secret", { owner: userId, secret_name: name });
+  if (value) secrets.push({ name, value });
+}
+
 type Checkpoint = {
   kind: string;
   name?: string;
   input?: unknown;
   output?: string;
   call_id?: string;
+  headers?: unknown;
   approved?: boolean;
   executed?: boolean;
   at?: string;
@@ -223,13 +275,14 @@ async function fetchUrlText(raw: string) {
   return (type.includes("html") ? htmlToText(text) : text.slice(0, 8000)) || "(empty)";
 }
 
-async function callHttp(userId: string, args: Json) {
+async function callHttp(userId: string, args: Json, secrets: UsedSecret[]) {
   const method = typeof args.method === "string" ? args.method.toUpperCase() : "GET";
   const url = typeof args.url === "string" ? args.url : "";
   await assertPublicUrl(url);
   const headers: Record<string, string> = { Accept: "application/json, text/plain, */*" };
   if (typeof args.secret_name === "string" && args.secret_name) {
-    const secret = await rpc<string | null>("routine_read_user_secret", { owner: userId, secret_name: args.secret_name });
+    await rememberSecret(userId, args.secret_name, secrets);
+    const secret = secrets.find((item) => item.name === args.secret_name)?.value;
     if (!secret) throw new Error("secret missing");
     headers.Authorization = "Bearer " + secret;
   }
@@ -242,7 +295,10 @@ async function callHttp(userId: string, args: Json) {
     signal: AbortSignal.timeout(20000),
   });
   const text = await response.text();
-  return `${response.status} ${text.slice(0, 4000)}`;
+  return {
+    output: redactText(`${response.status} ${text.slice(0, 4000)}`, secrets),
+    headers: redactValue(headers, secrets) as Record<string, string>,
+  };
 }
 
 function decodeBase64(b64: string) {
@@ -352,6 +408,14 @@ async function runOne(runId: string, limits: Limits, grok: string) {
   if (!routine) throw new Error("routine missing");
   const chatId = await ensureChat(routine);
   const checkpoints = asCheckpoints(claimed.checkpoints);
+  const secrets: UsedSecret[] = [];
+  for (const item of checkpoints) {
+    const input = item.input && typeof item.input === "object" ? item.input as Json : null;
+    if (typeof input?.secret_name === "string") await rememberSecret(routine.user_id, input.secret_name, secrets);
+  }
+  for (let index = 0; index < checkpoints.length; index++) {
+    checkpoints[index] = redactValue(checkpoints[index], secrets) as Checkpoint;
+  }
   const started = Date.now();
   const budget = Math.max(20, limits.run_timeout_seconds - 15) * 1000;
   let steps = checkpoints.filter((item) => item.kind === "tool" || item.kind === "model").length;
@@ -364,27 +428,28 @@ async function runOne(runId: string, limits: Limits, grok: string) {
   if (pending && approved && pending.input && typeof pending.input === "object" && pending.executed !== true) {
     const already = checkpoints.some((item) => item.kind === "tool" && item.name === "http_request" && stableArgs(item.input) === stableArgs(pending.input));
     if (!already) {
-      const output = await callHttp(routine.user_id, pending.input as Json);
+      const called = await callHttp(routine.user_id, pending.input as Json, secrets);
       checkpoints.push({
         kind: "tool",
         name: "http_request",
         input: pending.input,
-        output,
+        output: called.output,
+        headers: called.headers,
         call_id: pending.call_id,
         at: new Date().toISOString(),
-      });
+      } as Checkpoint);
     }
     pending.executed = true;
-    await patch("routine_runs?id=eq." + runId, { checkpoints });
+      await patch("routine_runs?id=eq." + runId, { checkpoints: redactValue(checkpoints, secrets) });
   }
 
   while (steps < limits.max_steps) {
     if (Date.now() - started > budget) {
-      await patch("routine_runs?id=eq." + runId, { status: "queued", checkpoints, lease_until: null });
+      await patch("routine_runs?id=eq." + runId, { status: "queued", checkpoints: redactValue(checkpoints, secrets), lease_until: null });
       await rpc("routine_queue_send", { payload: { run_id: runId, routine_id: routine.id } });
       return "checkpoint";
     }
-    const history = toolHistory(checkpoints);
+    const history = redactText(toolHistory(checkpoints), secrets);
     const response = await fetch("https://api.grok.com/v1/responses", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + grok },
@@ -395,11 +460,13 @@ async function runOne(runId: string, limits: Limits, grok: string) {
           "Ты выполняешь сохранённую задачу Ybot по расписанию. Отвечай по-русски, кратко и по делу. " +
           "Для свежих фактов используй веб-поиск. Не выдумывай источники. " +
           "Если результат инструмента уже есть ниже, не вызывай тот же инструмент с теми же аргументами снова. Сразу напиши итоговый ответ. " +
-          "Если инструкция называет сохранённый ключ, передай его имя в secret_name. " +
+          "Если инструкция называет сохранённый ключ, передай его имя в secret_name. Никогда не печатай значение ключа или заголовок Authorization. " +
+          "Не добавляй список источников в конце ответа. " +
           "Часовой пояс задачи: " + routine.timezone + ".",
         input: "Задача: " + routine.name + "\nИнструкция: " + routine.instruction + (history ? "\n\nУже сделано:\n" + history : ""),
         tools,
         tool_choice: "auto",
+        include: ["web_search_call.action.sources"],
         max_output_tokens: 1200,
       }),
       signal: AbortSignal.timeout(60000),
@@ -416,18 +483,21 @@ async function runOne(runId: string, limits: Limits, grok: string) {
     }
     const calls = (payload.output ?? []).filter((item) => item.type === "function_call" && item.name);
     if (calls.length === 0) {
-      const text = (payload.output_text || (payload.output ?? []).flatMap((item) => item.content ?? []).map((part) => part.text || "").join("\n")).trim();
+      const raw = (payload.output_text || (payload.output ?? []).flatMap((item) => item.content ?? []).map((part) => part.text || "").join("\n")).trim();
+      const text = redactText(stripCitationMarkers(raw) || raw, secrets);
       if (!text) throw new Error("empty result");
+      const sources = collectSources(payload, raw);
       const messageId = await postMessage(routine.user_id, chatId, "assistant", "text", text, {
         routine_id: routine.id,
         routine_run_id: runId,
+        sources,
       });
       checkpoints.push({ kind: "model", output: text, at: new Date().toISOString() });
       await patch("routine_runs?id=eq." + runId, {
         status: "succeeded",
         finished_at: new Date().toISOString(),
         output_message_id: messageId,
-        checkpoints,
+        checkpoints: redactValue(checkpoints, secrets),
         token_usage: tokenUsage,
         tool_usage: toolUsage,
         lease_until: null,
@@ -450,7 +520,7 @@ async function runOne(runId: string, limits: Limits, grok: string) {
       const reused = [...checkpoints].reverse().find((item) => item.kind === "tool" && item.name === name && stableArgs(item.input) === stableArgs(args) && item.output);
       if (reused?.output) {
         checkpoints.push({ kind: "tool", name, input: args, output: reused.output, call_id: callId, at: new Date().toISOString() });
-        await patch("routine_runs?id=eq." + runId, { checkpoints, token_usage: tokenUsage, tool_usage: toolUsage });
+        await patch("routine_runs?id=eq." + runId, { checkpoints: redactValue(checkpoints, secrets), token_usage: tokenUsage, tool_usage: toolUsage });
         continue;
       }
       toolUsage[name] = Number(toolUsage[name] || 0) + 1;
@@ -468,7 +538,7 @@ async function runOne(runId: string, limits: Limits, grok: string) {
           );
           await patch("routine_runs?id=eq." + runId, {
             status: "waiting_approval",
-            checkpoints,
+            checkpoints: redactValue(checkpoints, secrets),
             token_usage: tokenUsage,
             tool_usage: toolUsage,
             lease_until: null,
@@ -477,8 +547,17 @@ async function runOne(runId: string, limits: Limits, grok: string) {
         }
       }
       let output = "";
-      if (name === "fetch_url") output = await fetchUrlText(String(args.url || ""));
-      else if (name === "http_request") output = await callHttp(routine.user_id, args);
+      if (name === "fetch_url") output = redactText(await fetchUrlText(String(args.url || "")), secrets);
+      else if (name === "http_request") {
+        const called = await callHttp(routine.user_id, args, secrets);
+        output = called.output;
+        checkpoints.push({ kind: "tool", name, input: args, output, headers: called.headers, call_id: callId, at: new Date().toISOString() });
+        const openApproval = [...checkpoints].reverse().find((item) => item.kind === "approval" && item.approved && item.executed !== true);
+        if (openApproval) openApproval.executed = true;
+        if (pending) pending.executed = true;
+        await patch("routine_runs?id=eq." + runId, { checkpoints: redactValue(checkpoints, secrets), token_usage: tokenUsage, tool_usage: toolUsage });
+        continue;
+      }
       else if (name === "generate_image") {
         const drawn = await draw(String(args.prompt || ""), grok);
         if (!drawn) output = "image failed";
@@ -491,7 +570,7 @@ async function runOne(runId: string, limits: Limits, grok: string) {
       const openApproval = [...checkpoints].reverse().find((item) => item.kind === "approval" && item.approved && item.executed !== true);
       if (openApproval) openApproval.executed = true;
       if (pending) pending.executed = true;
-      await patch("routine_runs?id=eq." + runId, { checkpoints, token_usage: tokenUsage, tool_usage: toolUsage });
+      await patch("routine_runs?id=eq." + runId, { checkpoints: redactValue(checkpoints, secrets), token_usage: tokenUsage, tool_usage: toolUsage });
     }
   }
   throw new Error(localizeRunError("step limit"));

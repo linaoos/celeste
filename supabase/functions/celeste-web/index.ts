@@ -1,8 +1,11 @@
+import { collectSources, stripCitationMarkers } from "./sources.ts";
+
 const env = (name: string) => Deno.env.get(name) ?? "";
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
 const tools = [
+  { type: "web_search" },
   {
     type: "function",
     name: "generate_image",
@@ -198,11 +201,13 @@ Deno.serve(async (req) => {
           "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
           "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
           "Если во вложении есть текст файла, опирайся на этот текст. " +
+          "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
           "Не вызывай инструменты телефона.",
         input: payloadInput,
         tools,
         tool_choice: "auto",
         parallel_tool_calls: false,
+        include: ["web_search_call.action.sources"],
         max_output_tokens: 1800,
       }),
     });
@@ -219,6 +224,7 @@ Deno.serve(async (req) => {
         let text = "";
         let callName = "";
         let callArgs = "";
+        let completed: unknown = null;
         const send = (data: unknown) =>
           controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"));
         const finishTool = async () => {
@@ -334,6 +340,8 @@ Deno.serve(async (req) => {
                   if (typeof event.item.name === "string") callName = event.item.name;
                   if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
                 }
+                if (event.response && typeof event.response === "object") completed = event.response;
+                else if (Array.isArray(event.citations) || Array.isArray(event.output)) completed = event;
                 const delta = event.delta ?? "";
                 if (
                   typeof delta === "string" &&
@@ -349,8 +357,10 @@ Deno.serve(async (req) => {
             }
           }
           const handled = await finishTool();
-          if (!handled) send({ done: true, text });
-          else send({ done: true, text });
+          const clean = stripCitationMarkers(text);
+          const sources = collectSources(completed, text);
+          if (!handled) send({ done: true, text: clean || text, sources });
+          else send({ done: true, text: clean || text, sources });
         } catch {
           send({ error: "stream failed" });
         } finally {

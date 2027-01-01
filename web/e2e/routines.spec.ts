@@ -85,6 +85,29 @@ test("a keyed GET finishes with one result message", async ({ page }) => {
   await page.getByRole("link", { name: "Открыть результат" }).click();
   await expect(page.getByTestId("assistant-message").last()).toBeVisible();
   await expect(page.getByTestId("assistant-message").last()).not.toHaveText("");
+  await expect(page.locator("body")).not.toContainText("routine-secret");
+  await expect(page.getByTestId("assistant-message").last()).toContainText("[скрыто: HTTPBIN]");
+
+  const leaked = await page.evaluate(async () => {
+    const secret = "routine-secret";
+    const encoded = btoa(secret);
+    const url = "https://udncafnqdbjlasdhdwiu.supabase.co";
+    const key = "sb_publishable_iWgsWnBVKHoRMrWS4yftzQ_g5XYuU9z";
+    const cookie = document.cookie.split("; ").find((item) => item.includes("auth-token"));
+    const raw = cookie ? decodeURIComponent(cookie.split("=").slice(1).join("=")) : "";
+    const parsed = raw.startsWith("base64-") ? JSON.parse(atob(raw.slice(7))) : JSON.parse(raw || "null");
+    const token = parsed?.access_token as string | undefined;
+    if (!token) return "missing session";
+    const headers = { apikey: key, Authorization: "Bearer " + token };
+    const [runs, messages] = await Promise.all([
+      fetch(url + "/rest/v1/routine_runs?select=checkpoints,error", { headers }).then((response) => response.text()),
+      fetch(url + "/rest/v1/web_messages?select=content,payload", { headers }).then((response) => response.text()),
+    ]);
+    const blob = runs + messages;
+    if (blob.includes(secret) || blob.includes(encoded) || blob.includes("Bearer routine-secret")) return blob.slice(0, 200);
+    return "";
+  });
+  expect(leaked).toBe("");
 });
 
 test("approving a POST runs it once and posts a result", async ({ page }) => {

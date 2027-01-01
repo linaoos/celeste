@@ -37,7 +37,8 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   await page.getByRole("button", { name: "Отправить" }).click();
   await page.getByRole("button", { name: "Пропустить" }).click();
   await page.waitForURL(/\/chat/);
-  await expect(page.getByTestId("bot-name")).toHaveText("Ари");
+  await expect(page.getByRole("img", { name: "Ари" })).toBeVisible();
+  await expect(page.getByTestId("bot-name")).toHaveCount(0);
   await expect(page.getByText("Слушаю")).toHaveCount(0);
   await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
   await expect(page.getByText("Привет! Я Ари")).toBeVisible();
@@ -62,7 +63,7 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   await page.getByRole("button", { name: "more" }).click();
   await page.locator('input[maxlength="24"]').fill("Вега");
   await page.locator("button").filter({ hasText: /^Сохранить$/ }).click();
-  await expect(page.getByTestId("bot-name")).toHaveText("Вега");
+  await expect(page.getByRole("img", { name: "Вега" })).toBeVisible();
   await page.getByRole("button", { name: "more" }).click();
   await page.locator('input[maxlength="24"]').fill("Нова");
   await page.locator("button").filter({ hasText: /^Сохранить$/ }).click();

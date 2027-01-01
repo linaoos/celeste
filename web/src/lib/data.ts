@@ -241,6 +241,11 @@ const streamEventSchema = z.object({
     timezone: z.string(),
     scheduleLabel: z.string().optional(),
   }).optional(),
+  sources: z.array(z.object({
+    url: z.string(),
+    title: z.string(),
+    domain: z.string(),
+  })).optional(),
 });
 
 export type StreamResult = {
@@ -250,6 +255,7 @@ export type StreamResult = {
   image?: z.infer<typeof streamEventSchema>["image"];
   question?: z.infer<typeof streamEventSchema>["question"];
   routine?: z.infer<typeof streamEventSchema>["routine"];
+  sources?: z.infer<typeof streamEventSchema>["sources"];
 };
 
 export async function askCloudStream(
@@ -275,6 +281,7 @@ export async function askCloudStream(
   let image: StreamResult["image"];
   let question: StreamResult["question"];
   let routine: StreamResult["routine"];
+  let sources: StreamResult["sources"];
   let error = "";
   while (true) {
     const { done, value } = await reader.read();
@@ -298,13 +305,14 @@ export async function askCloudStream(
         if (event.data.image) image = event.data.image;
         if (event.data.question) question = event.data.question;
         if (event.data.routine) routine = event.data.routine;
+        if (event.data.sources) sources = event.data.sources;
         if (event.data.error) error = event.data.error;
       } catch {
         // Ignore malformed proxy chunks.
       }
     }
   }
-  return { status: response.status, text, image, question, routine, error: error || undefined };
+  return { status: response.status, text, image, question, routine, sources, error: error || undefined };
 }
 
 export async function askVoice(language: "ru" | "en") {
