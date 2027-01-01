@@ -21,8 +21,8 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
     private var image:String?=null
     private var current=""
     private var shown=listOf<Triple<String,Int,Int>>()
-    private val acting=setOf("tap_text","tap_xy","type_text","press_enter")
-    private val screenTools=setOf("open_app","get_screen","see_screen","tap_text","tap_id","tap_xy","type_text","press_enter","scroll","go_back")
+    private val acting=setOf("tap_text","tap_xy","long_press","swipe","type_text","press_enter")
+    private val screenTools=setOf("open_app","get_screen","see_screen","tap_text","tap_id","tap_xy","long_press","swipe","type_text","press_enter","scroll","go_back","go_home","set_alarm","set_timer","open_url")
     var command=""
     fun confirm(yes:Boolean){answer?.complete(yes)}
     fun transcript(s:String){
@@ -80,6 +80,23 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
             return if(s!=null)"screenshot attached; real pixels = image coordinates x "+s.second else "screenshot failed"
         }
         if(!action){pulse();action=true}
+        if(tool=="set_alarm"){
+            val h=a.optString("hour").trim().toIntOrNull()?:error("Invalid hour")
+            val m=a.optString("minute").trim().toIntOrNull()?:0
+            screen.setAlarm(h,m,a.optString("label"))
+            return "alarm set"
+        }
+        if(tool=="set_timer"){
+            val s=a.optString("seconds").trim().toIntOrNull()?:error("Invalid seconds")
+            screen.setTimer(s,a.optString("label"))
+            return "timer set"
+        }
+        if(tool=="open_url"){
+            screen.openUrl(a.getString("url"))
+            delay(950)
+            show(observe(screen))
+            return "opened"
+        }
         if(tool=="open_app"){
             val pkg=screen.launch(a.getString("name"))
             delay(950)
@@ -95,7 +112,8 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
         if(tool=="tap_id" && item==null)return "not verified: unknown id, choose a number from the screen list"
         val value=when{
             item!=null->item.second.toString()+","+item.third
-            name=="tap_xy"->a.optString("x").trim()+","+a.optString("y").trim()
+            name=="tap_xy"||name=="long_press"->a.optString("x").trim()+","+a.optString("y").trim()
+            name=="swipe"->listOf("x1","y1","x2","y2").joinToString(","){a.optString(it).trim()}
             else->a.optString("text",a.optString("direction")).trim()
         }
         val label=item?.first?:value

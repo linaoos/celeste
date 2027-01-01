@@ -7,8 +7,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -32,16 +34,49 @@ class Screen:AccessibilityService(){
         val key=name.lowercase().trim()
         val pm=packageManager
         val list=pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
-        val pkg=Policy.apps[key]
-            ?:list.firstOrNull{it.activityInfo.packageName==key}?.activityInfo?.packageName
+        val mapped=Policy.apps[key]?.takeIf{pm.getLaunchIntentForPackage(it)!=null}
+        val pkg=mapped
+            ?:list.firstOrNull{it.activityInfo.packageName.equals(key,true)}?.activityInfo?.packageName
             ?:list.filter{val l=it.loadLabel(pm).toString();!Policy.denyLabel(l) && l.lowercase().contains(key)}
                 .sortedBy{if(it.loadLabel(pm).toString().lowercase()==key)0 else 1}
                 .firstOrNull()?.activityInfo?.packageName
             ?:error("Not found")
         check(Policy.allowed(pkg,Hub.blocked.value)){"Blocked app"}
-        val launch=packageManager.getLaunchIntentForPackage(pkg)?:error("Not installed")
+        val launch=pm.getLaunchIntentForPackage(pkg)?:error("Not installed")
         startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return pkg
+    }
+    fun setAlarm(hour:Int,minute:Int,label:String):Boolean {
+        unlocked()
+        require(hour in 0..23 && minute in 0..59){"Invalid time"}
+        val i=Intent(AlarmClock.ACTION_SET_ALARM).apply{
+            putExtra(AlarmClock.EXTRA_HOUR,hour)
+            putExtra(AlarmClock.EXTRA_MINUTES,minute)
+            if(label.isNotBlank())putExtra(AlarmClock.EXTRA_MESSAGE,label.take(100))
+            putExtra(AlarmClock.EXTRA_SKIP_UI,true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(i)
+        return true
+    }
+    fun setTimer(seconds:Int,label:String):Boolean {
+        unlocked()
+        require(seconds in 1..86400){"Invalid duration"}
+        val i=Intent(AlarmClock.ACTION_SET_TIMER).apply{
+            putExtra(AlarmClock.EXTRA_LENGTH,seconds)
+            if(label.isNotBlank())putExtra(AlarmClock.EXTRA_MESSAGE,label.take(100))
+            putExtra(AlarmClock.EXTRA_SKIP_UI,true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(i)
+        return true
+    }
+    fun openUrl(url:String):Boolean {
+        unlocked()
+        val u=url.trim()
+        require((u.startsWith("https://")||u.startsWith("http://")) && !Policy.denyLabel(u)){"Invalid url"}
+        startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return true
     }
     data class View(val pkg:String,val snapshot:String,val layout:String,val items:List<Triple<String,Int,Int>>,val nodes:List<Node>)
     fun read():View {
@@ -113,12 +148,20 @@ class Screen:AccessibilityService(){
                 }
                 false
             }
-            "tap_xy"->{
+            "tap_xy","long_press"->{
                 val p=value.split(",").mapNotNull{it.trim().toFloatOrNull()}
                 val dm=resources.displayMetrics
                 if(p.size!=2 || p[0]<0 || p[1]<0 || p[0]>dm.widthPixels || p[1]>dm.heightPixels)return false
                 val path=Path().apply{moveTo(p[0],p[1])}
-                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,60)).build(),null,null)
+                val dur=if(name=="long_press")600L else 60L
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,dur)).build(),null,null)
+            }
+            "swipe"->{
+                val p=value.split(",").mapNotNull{it.trim().toFloatOrNull()}
+                val dm=resources.displayMetrics
+                if(p.size!=4 || p[0]<0 || p[1]<0 || p[2]<0 || p[3]<0 || p[0]>dm.widthPixels || p[2]>dm.widthPixels || p[1]>dm.heightPixels || p[3]>dm.heightPixels)return false
+                val path=Path().apply{moveTo(p[0],p[1]);lineTo(p[2],p[3])}
+                dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,300L)).build(),null,null)
             }
             "press_enter"->{
                 val f=rootInActiveWindow?.findFocus(Node.FOCUS_INPUT)?:nodes.firstOrNull{it.isEditable && it.isFocused}
@@ -132,6 +175,7 @@ class Screen:AccessibilityService(){
             "scroll"->nodes.firstOrNull{it.isScrollable}?.performAction(
                 if(value=="up") Node.ACTION_SCROLL_BACKWARD else Node.ACTION_SCROLL_FORWARD)==true
             "go_back"->performGlobalAction(GLOBAL_ACTION_BACK)
+            "go_home"->performGlobalAction(GLOBAL_ACTION_HOME)
             else->false
         }
     }
