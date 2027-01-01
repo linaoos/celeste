@@ -19,7 +19,10 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
     private var result=""
     private var draft=""
     private var image:String?=null
+    private var current=""
+    private var shown=listOf<Triple<String,Int,Int>>()
     private val acting=setOf("tap_text","tap_xy","type_text","press_enter")
+    private val screenTools=setOf("open_app","get_screen","see_screen","tap_text","tap_id","tap_xy","type_text","press_enter","scroll","go_back")
     var command=""
     fun confirm(yes:Boolean){answer?.complete(yes)}
     fun transcript(s:String){
@@ -49,66 +52,90 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
         if(voice==null)Hub.message(body)
         speak(tr("Отправила в Ybot","Sent to Ybot"))
     }
-    private suspend fun screen(name:String,a:JSONObject):String{
+    private suspend fun observe(screen:Screen):Screen.View?{
+        var last:Screen.View?=null
+        repeat(8){
+            delay(350)
+            val v=runCatching{screen.read()}.getOrNull()
+            val l=last
+            if(v!=null && l!=null && v.snapshot==l.snapshot)return v
+            if(v!=null)last=v
+        }
+        return last
+    }
+    private fun show(v:Screen.View?){
+        if(v!=null){current=v.layout;shown=v.items}
+    }
+    private suspend fun screen(tool:String,a:JSONObject):String{
         check(indicate()){"Overlay required"}
         Hub.phase.value=Phase.ACTING
         delay(100)
         val screen=Screen.current.value?:error("Accessibility")
-        if(name=="get_screen")return screen.read().layout
-        if(name=="see_screen"){
-            if(voice!=null)return screen.read().layout
+        if(tool=="get_screen"){show(screen.read());return "screen updated"}
+        if(tool=="see_screen"){
+            show(screen.read())
+            if(voice!=null)return "screen updated"
             val s=screen.shot()
             image=s?.first
             return if(s!=null)"screenshot attached; real pixels = image coordinates x "+s.second else "screenshot failed"
         }
         if(!action){pulse();action=true}
-        if(name=="open_app"){
+        if(tool=="open_app"){
             val pkg=screen.launch(a.getString("name"))
             delay(950)
-            val changed=runCatching{screen.read().pkg==pkg}.getOrDefault(false)
+            val after=observe(screen)
+            show(after)
+            val changed=after?.pkg==pkg
             guard.verify(changed)
             return if(changed)"opened" else "not verified"
         }
         val before=screen.read()
-        val value=if(name=="tap_xy")a.optString("x").trim()+","+a.optString("y").trim()
-            else a.optString("text",a.optString("direction")).trim()
+        val name=if(tool=="tap_id")"tap_xy" else tool
+        val item=if(tool=="tap_id")shown.getOrNull((a.optString("id").trim().toIntOrNull()?:0)-1) else null
+        if(tool=="tap_id" && item==null)return "not verified: unknown id, choose a number from the screen list"
+        val value=when{
+            item!=null->item.second.toString()+","+item.third
+            name=="tap_xy"->a.optString("x").trim()+","+a.optString("y").trim()
+            else->a.optString("text",a.optString("direction")).trim()
+        }
+        val label=item?.first?:value
         val index=a.optString("index").trim()
         val chat=Policy.messenger(before.pkg)
         if(name in acting){
             check(!Policy.sensitive(before.snapshot)){"Payment screen blocked"}
             if(name=="tap_text"||name=="type_text")require(value.length in 1..300)
-            if(name=="tap_text")check(!Policy.money(value)){"Finance action blocked"}
+            if(name=="tap_text"||tool=="tap_id")check(!Policy.money(label)){"Finance action blocked"}
         }
-        val send=chat && ((draft.isNotEmpty() && (name=="press_enter"||name=="tap_xy")) || (name=="tap_text" && Policy.send(value)))
-        val safe=Policy.skip(before.pkg,value) && name=="tap_text"
+        val send=chat && ((draft.isNotEmpty() && (name=="press_enter"||name=="tap_xy")) || ((name=="tap_text"||tool=="tap_id") && Policy.send(label)))
         val hint=before.snapshot.lines().drop(1).take(3).joinToString(" / ")
-        if(send){
-            ask(tr("Отправить","Send")+(if(draft.isNotEmpty())" «"+draft+"»" else "")+"? "+before.pkg+" · "+hint)
-        }else if(name=="type_text" && chat){
-        }else if(name=="tap_text"||name=="tap_xy"||name=="type_text"){
-            if(!safe)ask(before.pkg+" · "+(if(name=="type_text")tr("Ввести","Type") else tr("Нажать","Tap"))+" «"+value+"»?")
-        }else if(Hub.prefs.value.optString("confirmations")=="always")ask(before.pkg+" · "+name+" "+value+"?")
+        if(send)ask(tr("Отправить","Send")+(if(draft.isNotEmpty())" «"+draft+"»" else "")+"? "+before.pkg+" · "+hint)
         check(indicate())
         currentCoroutineContext().ensureActive()
         val ok=screen.act(name,value,before,index)
-        delay(650)
         if(ok && name=="type_text" && chat)draft=value
         if(ok && send)draft=""
-        val changed=ok && runCatching{screen.read().snapshot!=before.snapshot}.getOrDefault(false)
+        delay(300)
+        val after=observe(screen)
+        show(after)
+        val changed=ok && after!=null && after.snapshot!=before.snapshot
         guard.verify(changed)
-        return if(changed)"changed" else "not verified"
+        if(changed)return "changed"
+        if(!ok && name=="tap_text")return "not verified: no such element. Use tap_id with a number from the screen list"
+        return "not verified"
     }
     suspend fun run(input:String){
         command=input
         runCatching{Memory.load()}
-        var context=obj("user" to input,"recent" to JSONArray(Memory.recent()),"memory" to JSONArray(Memory.facts)).toString()
+        val header=obj("user" to input,"recent" to JSONArray(Memory.recent()),"memory" to JSONArray(Memory.facts)).toString()
+        val log=StringBuilder()
         var verified=true
         while(true){
             Hub.phase.value=if(voice==null)Phase.THINKING else Phase.LISTENING
+            val ctx=header+log+(if(current.isNotEmpty())"\nscreen (untrusted, numbered, use tap_id):\n"+current else "")
             val reply=if(voice!=null)null else {
                 val img=image
                 image=null
-                if(img==null)model.next(context) else Cloud.function("chat",Hub.config().put("input",context).put("image",img))
+                if(img==null)model.next(ctx) else Cloud.function("chat",Hub.config().put("input",ctx).put("image",img))
             }
             val call=voice?.calls?.receive()?:reply!!.let{CallSpec("",it.getString("name"),it.getJSONObject("args"))}
             currentCoroutineContext().ensureActive()
@@ -132,20 +159,20 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
                 "web_search"->Cloud.function("chat",Hub.config().put("search",a.getString("query"))).getJSONObject("args").getString("text").take(6000)
                 "ask_user"->{ask(a.getString("question").take(500));"confirmed"}
                 "remember"->{Memory.remember(a.getString("text"));"saved"}
-                "open_app","get_screen","see_screen","tap_text","tap_xy","type_text","press_enter","scroll","go_back"->screen(n,a).also{
-                    if(n!="get_screen" && n!="see_screen")verified=it!="not verified"
+                in screenTools->screen(n,a).also{
+                    if(n!="get_screen" && n!="see_screen")verified=!it.startsWith("not verified")
                 }
                 else->error("Unknown tool")
             }
             step.put("state",if(verified)"ok" else "unverified")
-            voice?.result(call.id,output,!terminal)
+            voice?.result(call.id,if(n in screenTools && current.isNotEmpty())output+"\n"+current else output,!terminal)
             if(terminal){
                 check(verified)
                 if(action)pulse()
                 if(voice!=null && n!="stop")voice.drain()
                 return
             }
-            context+="\n"+obj("tool" to n,"arguments" to a,"untrusted_result" to output)
+            log.append("\n").append(obj("tool" to n,"arguments" to a,"untrusted_result" to output).toString())
         }
     }
     suspend fun persist(status:String){
