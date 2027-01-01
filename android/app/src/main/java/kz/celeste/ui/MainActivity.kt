@@ -14,10 +14,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -27,7 +25,6 @@ import kz.celeste.accessibility.Screen
 import kz.celeste.data.*
 import kz.celeste.data.Hub.tr
 import kz.celeste.service.CelesteService
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -35,7 +32,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Hub.init(applicationContext)
         setContent { YbotApp() }
     }
 
@@ -49,7 +45,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun YbotApp() {
-        val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         var tick by remember { mutableIntStateOf(0) }
         DisposableEffect(lifecycle) {
@@ -62,11 +57,11 @@ class MainActivity : ComponentActivity() {
         val phase by Hub.phase.collectAsState()
         val question by Hub.question.collectAsState()
         val msgs by Hub.messages.collectAsState()
+        val running by Hub.running.collectAsState()
         val screenSvc by Screen.current.collectAsState()
 
         var started by remember { mutableStateOf(false) }
         var tab by remember { mutableIntStateOf(0) } // 0=Home, 1=Chat, 2=Settings, 3=PhoneControl
-        var running by remember { mutableStateOf(false) }
 
         val mic = remember(tick) { hasPerm(Manifest.permission.RECORD_AUDIO) }
         val overlay = remember(tick) { Settings.canDrawOverlays(this) }
@@ -96,6 +91,10 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val chatItems = remember(msgs) {
+            msgs.map { s -> if (s.startsWith("> ")) true to s.removePrefix("> ") else false to s }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -118,13 +117,13 @@ class MainActivity : ComponentActivity() {
                         onHistory = { tab = 2 }
                     )
                     1 -> ChatScreen(
-                        messages = msgs,
+                        messages = chatItems,
                         phase = phase,
                         question = question,
                         onBack = { tab = 0 },
                         onHistory = { tab = 2 },
                         onSend = { text ->
-                            Hub.message(text, user = true)
+                            Hub.message("> $text")
                             startServiceAction("text", text)
                         },
                         onVoice = {
@@ -140,17 +139,12 @@ class MainActivity : ComponentActivity() {
                         onBack = { tab = 0 },
                         onSettings = { tab = 2 },
                         onToggle = {
-                            if (running) {
-                                startServiceAction("stop")
-                                running = false
-                            } else if (ready) {
-                                startServiceAction("start")
-                                running = true
-                            }
+                            if (running) startServiceAction("stop")
+                            else if (ready) startServiceAction("start")
                         },
                         onQuickCommand = { cmd ->
                             tab = 1
-                            Hub.message(cmd, user = true)
+                            Hub.message("> $cmd")
                             startServiceAction("text", cmd)
                         }
                     )
@@ -163,7 +157,7 @@ class MainActivity : ComponentActivity() {
                             Hub.prefs.value = prefs.put("language", next)
                         },
                         onSignOut = {
-                            scope.launch { runCatching { Cloud.signOut() } }
+                            Cloud.logged.value = false
                             started = false
                         }
                     )

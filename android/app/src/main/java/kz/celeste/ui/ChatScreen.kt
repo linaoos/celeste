@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.*
-import kz.celeste.data.Hub
 import kz.celeste.data.Hub.tr
 import kz.celeste.data.Phase
 
@@ -82,6 +81,7 @@ fun ChatScreen(
         Phase.LISTENING -> tr("Слушаю...", "Listening...")
         Phase.THINKING -> tr("Думаю...", "Thinking...")
         Phase.ACTING -> tr("Выполняю...", "Acting...")
+        Phase.SPEAKING -> tr("Говорю...", "Speaking...")
         Phase.CONFIRM -> tr("Жду подтверждения", "Waiting for confirmation")
         Phase.ERROR -> tr("Ошибка", "Error")
     }
