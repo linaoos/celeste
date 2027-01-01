@@ -1,12 +1,27 @@
 "use client";
 
-import { Bookmark, Copy, Download, Pencil, RefreshCw, Play } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  Copy,
+  Download,
+  Pencil,
+  Play,
+  RefreshCw,
+  Share,
+  ThumbsDown,
+  ThumbsUp,
+  Volume2,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
+import { SourcesPill } from "@/components/sources-pill";
 import { t, type Lang } from "@/lib/i18n";
+import { inkOn } from "@/lib/types";
+import { extractSourcesFromText, readSources, stripCitationMarkers } from "@/lib/sources";
 import type { MessageRow } from "@/lib/types";
 
 export function isVisibleMessage(item: MessageRow) {
@@ -15,6 +30,34 @@ export function isVisibleMessage(item: MessageRow) {
   }
   if ((item.role === "system" || item.role === "tool") && !item.content.trim()) return false;
   return true;
+}
+
+function IconButton({
+  label,
+  pressed,
+  testId,
+  onClick,
+  children,
+}: {
+  label: string;
+  pressed?: boolean;
+  testId?: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      data-testid={testId}
+      onClick={onClick}
+      className={`grid h-9 w-9 place-items-center rounded-full ${pressed ? "text-text" : "text-mute"} hover:bg-panel`}
+    >
+      {children}
+    </button>
+  );
 }
 
 export function MessageView({
@@ -26,8 +69,11 @@ export function MessageView({
   onCancelEdit,
   onRegenerate,
   onSave,
+  onFeedback,
   onPreview,
   onImage,
+  onSources,
+  accent = "#3aa0ff",
 }: {
   lang: Lang;
   item: MessageRow;
@@ -37,10 +83,14 @@ export function MessageView({
   onCancelEdit?: () => void;
   onRegenerate?: (item: MessageRow) => void;
   onSave?: (item: MessageRow) => void;
+  onFeedback?: (item: MessageRow, value: "up" | "down") => void;
   onPreview?: (code: string) => void;
   onImage?: (src: string) => void;
+  onSources?: (sources: ReturnType<typeof readSources>) => void;
+  accent?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [draft, setDraft] = useState(item.content);
   const editRef = useRef<HTMLTextAreaElement>(null);
 
@@ -59,18 +109,58 @@ export function MessageView({
     if (!editing) return;
     editRef.current?.closest("form")?.scrollIntoView({ block: "nearest" });
   }, [editing]);
+
+  useEffect(() => {
+    return () => {
+      if (speaking) window.speechSynthesis?.cancel();
+    };
+  }, [speaking]);
+
   const reduce = useReducedMotion();
   const image = typeof item.payload?.image === "string" ? item.payload.image : typeof item.payload?.url === "string" && item.kind === "image" ? item.payload.url : "";
   const fileName = typeof item.payload?.name === "string" ? item.payload.name : "";
   const fileUrl = typeof item.payload?.url === "string" ? item.payload.url : "";
   const saved = item.payload?.saved === true;
+  const feedback = item.payload?.feedback === "up" || item.payload?.feedback === "down" ? item.payload.feedback : null;
+  const quote = typeof item.payload?.quote === "string" ? item.payload.quote : "";
+  const display = stripCitationMarkers(item.content);
+  const sources = readSources(item.payload?.sources);
+  const shownSources = sources.length ? sources : extractSourcesFromText(item.content);
 
   if (!isVisibleMessage(item)) return null;
 
-  async function copy() {
-    await navigator.clipboard.writeText(item.content);
+  async function copy(text = display) {
+    await navigator.clipboard.writeText(text);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  async function share() {
+    if (navigator.share) {
+      try {
+        await navigator.share({ text: display });
+        return;
+      } catch {
+        // Fall back to copying when the share sheet is dismissed or unavailable.
+      }
+    }
+    await copy();
+  }
+
+  function speak() {
+    if (!window.speechSynthesis) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(display);
+    utterance.lang = lang === "en" ? "en-US" : "ru-RU";
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+    setSpeaking(true);
   }
 
   if (item.role === "user") {
@@ -78,9 +168,15 @@ export function MessageView({
       <motion.div
         initial={reduce ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className="flex flex-col items-end gap-1"
+        className="group flex flex-col items-end gap-1"
+        data-testid="user-message"
       >
-        <div className="max-w-[80%] rounded-[20px] bg-raised px-4 py-2.5">
+        <div className="max-w-[80%] rounded-[20px] px-4 py-2.5" style={{ background: accent, color: inkOn(accent) }} data-testid="user-bubble">
+          {quote && (
+            <blockquote className="mb-2 border-l-2 border-current/30 pl-2 text-[13px] opacity-80" data-testid="message-quote">
+              {quote}
+            </blockquote>
+          )}
           {image && (
             <button type="button" onClick={() => onImage?.(image)} className="mb-2 block overflow-hidden rounded-xl">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -117,18 +213,24 @@ export function MessageView({
             <div>{item.content}</div>
           )}
         </div>
-        {onEdit && !editing && (
-          <button
-            type="button"
-            data-testid="edit-message"
-            onClick={() => {
-              setDraft(item.content);
-              onEdit(item);
-            }}
-            className="flex items-center gap-1 text-[12px] text-mute"
-          >
-            <Pencil size={12} /> {t(lang, "edit")}
-          </button>
+        {!editing && (
+          <div className="flex items-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
+            <IconButton label={copied ? t(lang, "copied") : t(lang, "copy")} testId="copy-user-message" onClick={() => void copy(item.content)}>
+              {copied ? <Check size={18} /> : <Copy size={18} />}
+            </IconButton>
+            {onEdit && (
+              <IconButton
+                label={t(lang, "edit")}
+                testId="edit-message"
+                onClick={() => {
+                  setDraft(item.content);
+                  onEdit(item);
+                }}
+              >
+                <Pencil size={18} />
+              </IconButton>
+            )}
+          </div>
         )}
       </motion.div>
     );
@@ -157,8 +259,8 @@ export function MessageView({
           <img src={image} alt="" className="max-h-72 w-full object-cover" />
         </button>
       )}
-      {item.kind !== "image" && item.content.trim() && (
-        <div className="chat-md max-w-none text-[17px] leading-7">
+      {item.kind !== "image" && display && (
+        <div className="chat-md max-w-none rounded-[20px] bg-panel px-4 py-3 text-[17px] leading-7" data-quote-root={item.id}>
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeHighlight]}
@@ -173,28 +275,47 @@ export function MessageView({
               pre: ({ children }) => <CodeBlock lang={lang}>{children}</CodeBlock>,
             }}
           >
-            {item.content}
+            {display}
           </ReactMarkdown>
         </div>
       )}
-      <div className="flex flex-wrap gap-3 text-[12px] text-mute">
-        <button type="button" onClick={() => void copy()} className="flex items-center gap-1">
-          <Copy size={12} /> {copied ? t(lang, "copied") : t(lang, "copy")}
-        </button>
+      {shownSources.length > 0 && onSources && (
+        <SourcesPill lang={lang} sources={shownSources} onOpen={() => onSources(shownSources)} />
+      )}
+      <div className="flex flex-wrap items-center">
+        <IconButton label={copied ? t(lang, "copied") : t(lang, "copy")} testId="copy-message" onClick={() => void copy()}>
+          {copied ? <Check size={20} /> : <Copy size={20} />}
+        </IconButton>
+        <IconButton label={t(lang, "share")} testId="share-message" onClick={() => void share()}>
+          <Share size={20} />
+        </IconButton>
+        {onFeedback && (
+          <>
+            <IconButton label={t(lang, "thumbsUp")} pressed={feedback === "up"} testId="thumbs-up" onClick={() => onFeedback(item, "up")}>
+              <ThumbsUp size={20} fill={feedback === "up" ? "currentColor" : "none"} />
+            </IconButton>
+            <IconButton label={t(lang, "thumbsDown")} pressed={feedback === "down"} testId="thumbs-down" onClick={() => onFeedback(item, "down")}>
+              <ThumbsDown size={20} fill={feedback === "down" ? "currentColor" : "none"} />
+            </IconButton>
+          </>
+        )}
+        <IconButton label={speaking ? t(lang, "stopReading") : t(lang, "readAloud")} pressed={speaking} testId="read-aloud" onClick={speak}>
+          <Volume2 size={20} />
+        </IconButton>
         {onRegenerate && (
-          <button type="button" data-testid="regenerate-message" onClick={() => onRegenerate(item)} className="flex items-center gap-1">
-            <RefreshCw size={12} /> {t(lang, "regenerate")}
-          </button>
+          <IconButton label={t(lang, "regenerate")} testId="regenerate-message" onClick={() => onRegenerate(item)}>
+            <RefreshCw size={20} />
+          </IconButton>
         )}
         {onSave && (
-          <button type="button" onClick={() => onSave(item)} className="flex items-center gap-1">
-            <Bookmark size={12} /> {saved ? t(lang, "savedMessage") : t(lang, "saveMessage")}
-          </button>
+          <IconButton label={saved ? t(lang, "savedMessage") : t(lang, "saveMessage")} pressed={saved} testId="save-message" onClick={() => onSave(item)}>
+            <Bookmark size={20} fill={saved ? "currentColor" : "none"} />
+          </IconButton>
         )}
         {artifact && onPreview && (
-          <button type="button" onClick={() => onPreview(artifact)} className="flex items-center gap-1">
-            <Play size={12} /> {t(lang, "previewCode")}
-          </button>
+          <IconButton label={t(lang, "previewCode")} onClick={() => onPreview(artifact)}>
+            <Play size={20} />
+          </IconButton>
         )}
       </div>
     </motion.div>
@@ -207,15 +328,17 @@ function CodeBlock({ lang, children }: { lang: Lang; children: React.ReactNode }
     <div className="relative my-3 overflow-hidden rounded-2xl bg-[#111113]">
       <button
         type="button"
-        className="absolute right-2 top-2 rounded-full bg-white/10 px-2 py-1 text-[11px]"
+        aria-label={copied ? t(lang, "copied") : t(lang, "copy")}
+        title={copied ? t(lang, "copied") : t(lang, "copy")}
+        className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-white/10 text-mute"
         onClick={() => {
           const text = extractText(children);
           void navigator.clipboard.writeText(text);
           setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
+          window.setTimeout(() => setCopied(false), 1500);
         }}
       >
-        {copied ? t(lang, "copied") : t(lang, "copy")}
+        {copied ? <Check size={16} /> : <Copy size={16} />}
       </button>
       <pre className="overflow-auto p-4 pt-10 text-[13px]">{children}</pre>
     </div>

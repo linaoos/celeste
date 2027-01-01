@@ -19,6 +19,7 @@ const colleagueSchema = z.object({
   role: z.string().optional(),
   mascot: z.string().optional(),
   pinned: z.boolean().optional(),
+  accent: z.string().optional(),
 });
 
 const settingsSchema = z.object({
@@ -33,6 +34,7 @@ const chatSchema = z.object({
   title: z.string(),
   pinned: z.boolean(),
   updated_at: z.string(),
+  unread_count: z.number().optional(),
 });
 
 const messageSchema = z.object({
@@ -71,7 +73,7 @@ export function botsFromSettings(settings: SettingsView | null): Bot[] {
       id: String(row.id || (index === 0 ? "a" : `bot-${index}`)),
       name: String(row.name || (index === 0 ? "Селеста" : `Бот ${index + 1}`)).slice(0, 24),
       role: String(row.role || fallback[0].role).slice(0, 40),
-      accent: mascotAccent[mascot],
+      accent: typeof row.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(row.accent) ? row.accent : mascotAccent[mascot],
       mascot,
       pinned: row && "pinned" in row ? row.pinned !== false : true,
     };
@@ -85,6 +87,7 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     name: bot.name,
     role: bot.role,
     mascot: bot.mascot,
+    accent: bot.accent,
     pinned: bot.pinned,
     notifications: true,
   }));
@@ -232,7 +235,28 @@ const streamEventSchema = z.object({
   question: z.object({
     title: z.string(),
     options: z.array(z.string()),
+    multi: z.boolean().optional(),
   }).optional(),
+  step: z.object({
+    id: z.string(),
+    kind: z.string(),
+    label: z.string(),
+    detail: z.string().optional(),
+    phase: z.enum(["start", "end"]),
+    durationMs: z.number().optional(),
+  }).optional(),
+  routine: z.object({
+    name: z.string(),
+    instruction: z.string(),
+    schedule: z.string(),
+    timezone: z.string(),
+    scheduleLabel: z.string().optional(),
+  }).optional(),
+  sources: z.array(z.object({
+    url: z.string(),
+    title: z.string(),
+    domain: z.string(),
+  })).optional(),
 });
 
 export type StreamResult = {
@@ -241,6 +265,9 @@ export type StreamResult = {
   error?: string;
   image?: z.infer<typeof streamEventSchema>["image"];
   question?: z.infer<typeof streamEventSchema>["question"];
+  routine?: z.infer<typeof streamEventSchema>["routine"];
+  sources?: z.infer<typeof streamEventSchema>["sources"];
+  steps?: Array<z.infer<typeof streamEventSchema>["step"]>;
 };
 
 export async function askCloudStream(
@@ -248,6 +275,7 @@ export async function askCloudStream(
   signal: AbortSignal | undefined,
   onDelta: (text: string) => void,
   onStatus?: (status: string) => void,
+  onStep?: (step: NonNullable<z.infer<typeof streamEventSchema>["step"]>) => void,
 ): Promise<StreamResult> {
   const response = await fetch("/api/chat", {
     method: "POST",
@@ -265,6 +293,9 @@ export async function askCloudStream(
   let text = "";
   let image: StreamResult["image"];
   let question: StreamResult["question"];
+  let routine: StreamResult["routine"];
+  let sources: StreamResult["sources"];
+  const steps: NonNullable<StreamResult["steps"]> = [];
   let error = "";
   while (true) {
     const { done, value } = await reader.read();
@@ -285,15 +316,21 @@ export async function askCloudStream(
         }
         if (event.data.text && event.data.done) text = event.data.text || text;
         if (event.data.status) onStatus?.(event.data.status);
+        if (event.data.step) {
+          steps.push(event.data.step);
+          onStep?.(event.data.step);
+        }
         if (event.data.image) image = event.data.image;
         if (event.data.question) question = event.data.question;
+        if (event.data.routine) routine = event.data.routine;
+        if (event.data.sources) sources = event.data.sources;
         if (event.data.error) error = event.data.error;
       } catch {
         // Ignore malformed proxy chunks.
       }
     }
   }
-  return { status: response.status, text, image, question, error: error || undefined };
+  return { status: response.status, text, image, question, routine, sources, steps, error: error || undefined };
 }
 
 export async function askVoice(language: "ru" | "en") {

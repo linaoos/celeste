@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { BackButton } from "@/components/back-button";
 import { Mascot } from "@/components/mascot";
 import { QuestionCard } from "@/components/question-card";
 import { Composer } from "@/components/composer";
@@ -48,6 +49,7 @@ export default function OnboardingPage() {
         title: t(lang, "purposeAsk"),
         options: [t(lang, "mail"), t(lang, "calendar"), t(lang, "research"), t(lang, "shopping"), t(lang, "code"), t(lang, "other")],
         allowOther: true,
+        multi: true,
       };
     }
     if (step === 2) {
@@ -88,22 +90,20 @@ export default function OnboardingPage() {
   return (
     <main className="flex h-dvh flex-col bg-ink px-4 pb-[max(8px,var(--safe-bottom))] pt-[max(12px,var(--safe-top))]">
       <div className="flex items-center justify-between">
-        <button type="button" onClick={() => setStep(Math.max(0, step - 1))} className="grid h-10 w-10 place-items-center rounded-full bg-panel">
-          ‹
-        </button>
+        <BackButton fallback="/chat" onBack={() => setStep(Math.max(0, step - 1))} />
         <button type="button" onClick={() => void finish(bots)} className="text-mute">
           {t(lang, "skip")}
         </button>
       </div>
       <div className="mt-4 flex flex-col items-center">
         <Mascot bot={bot} size={72} />
-        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]">{mascotLabel[bot.mascot]}</div>
+        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]" data-testid="onboarding-chip">{step === 0 ? shownName : bot.name}</div>
       </div>
-      <p className="mt-8 text-[22px] leading-8">
+      <p className="mt-8 max-w-[92%] rounded-[20px] bg-panel px-4 py-3 text-[17px] leading-7">
         {step === 0 ? t(lang, "firstGreet", { name: shownName }) : t(lang, "greet", { name: bot.name })}
       </p>
       <div className="mt-5 min-h-0 flex-1 overflow-auto">
-        <QuestionCard key={step} lang={lang} question={question} onPick={(value) => void answer(value)} />
+        <QuestionCard key={step} lang={lang} question={question} accent={bot.accent} onPick={(value) => void answer(value)} />
       </div>
       {step === 0 && bots[0].name !== "Celeste" && bots[0].name !== "Селеста" && (
         <p className="mt-4 text-[17px]">{t(lang, "niceToMeet", { name: bots[0].name })}</p>

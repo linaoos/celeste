@@ -1,7 +1,6 @@
 "use client";
 
-import { Menu, MoreVertical, SquarePen } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { Menu, MessageSquareQuote, MoreVertical, SquarePen } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
@@ -9,7 +8,13 @@ import { BotSheet, botWithMascot } from "./bot-sheet";
 import { Composer } from "./composer";
 import { Mascot, type MascotMood } from "./mascot";
 import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
+import { SourcesPanel } from "./sources-pill";
+import { readSources, type SourceRef } from "@/lib/sources";
+import { ApprovalCard } from "./approval-card";
+import { WorkTrace, type WorkState, type WorkStep } from "./work-trace";
+import { BackButton } from "./back-button";
 import { QuestionCard } from "./question-card";
+import { RoutineCard } from "./routine-card";
 import { Sidebar } from "./sidebar";
 import {
   addMessage,
@@ -29,9 +34,10 @@ import {
   uploadUserFile,
 } from "@/lib/data";
 import { chatTitleFrom, readAttachmentText } from "@/lib/files";
+import { describeSchedule, markChatRead, resolveApproval, saveRoutine, userTimezone, type RoutineDraft } from "@/lib/routines";
 import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { mascotAccent, nextMascot, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
+import { mascotAccent, nextMascot, pendingQuestion, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
 import { blobToBase64, recordClip, VoiceSession, type VoicePhase } from "@/lib/voice";
 
 type VoiceNote =
@@ -47,7 +53,11 @@ const voiceTicketSchema = z.object({ value: z.string().min(8) });
 
 export function AppShell({ preview = false }: { preview?: boolean }) {
   const router = useRouter();
-  const reduce = useReducedMotion();
+  const secondaryChat = useSyncExternalStore(
+    () => () => undefined,
+    () => new URLSearchParams(window.location.search).has("chat"),
+    () => false,
+  );
   const state = useApp();
   const {
     lang, bots, activeBot, chats, messages, activeChat, question, busy,
@@ -66,11 +76,18 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const [voiceNote, setVoiceNote] = useState<VoiceNote>({ kind: "idle" });
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [quote, setQuote] = useState("");
+  const [quoteAt, setQuoteAt] = useState<{ top: number; left: number } | null>(null);
+  const [openSources, setOpenSources] = useState<SourceRef[] | null>(null);
   const [lightbox, setLightbox] = useState("");
   const [artifact, setArtifact] = useState("");
   const [sheet, setSheet] = useState<"add" | "edit" | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [workState, setWorkState] = useState<WorkState>("thinking");
+  const [liveSteps, setLiveSteps] = useState<WorkStep[]>([]);
+  const notifyAt = useRef(0);
+  const stepsRef = useRef<WorkStep[]>([]);
   const stamp = useSyncExternalStore(subscribeStamp, () => clientStamp(lang), () => "");
 
   useEffect(() => {
@@ -93,6 +110,61 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, question, busy]);
 
+  useEffect(() => {
+    if (preview) return;
+    const unread = chats.filter((chat) => (chat.unread_count ?? 0) > 0 && chat.id !== activeChat);
+    if (!unread.length || !("Notification" in window) || Notification.permission !== "granted") return;
+    if (Date.now() - notifyAt.current < 30000) return;
+    notifyAt.current = Date.now();
+    const chat = unread[0];
+    void listMessages(chat.id).then((rows) => {
+      const last = [...rows].reverse().find((item) => item.role === "assistant" && item.content.trim());
+      const body = (last?.content ?? chat.title ?? "Ybot").replace(/\s+/g, " ").trim().slice(0, 100);
+      const note = new Notification(chat.title || "Ybot", { body, tag: chat.id });
+      note.onclick = () => window.focus();
+    });
+  }, [chats, activeChat, preview, lang]);
+
+  useEffect(() => {
+    function placeQuote() {
+      const selection = window.getSelection();
+      const text = selection?.toString().trim() ?? "";
+      if (!selection || selection.rangeCount === 0 || text.length < 2) {
+        setQuoteAt(null);
+        return;
+      }
+      const node = selection.anchorNode;
+      const root = node instanceof Element ? node.closest("[data-quote-root]") : node?.parentElement?.closest("[data-quote-root]");
+      if (!root) {
+        setQuoteAt(null);
+        return;
+      }
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      setQuoteAt({
+        top: Math.max(8, rect.top - 44),
+        left: Math.min(window.innerWidth - 140, Math.max(8, rect.left)),
+      });
+    }
+    document.addEventListener("selectionchange", placeQuote);
+    return () => document.removeEventListener("selectionchange", placeQuote);
+  }, []);
+
+  useEffect(() => {
+    if (preview || !activeChat || busy) return;
+    const chatId = activeChat;
+    const timer = window.setInterval(() => {
+      void listChats().then(setChats);
+      void listMessages(chatId).then((rows) => {
+        setMessages((prev) => {
+          if (prev.some((item) => item.kind === "stream")) return prev;
+          if (rows.length === prev.length && rows.at(-1)?.id === prev.at(-1)?.id && rows.at(-1)?.content === prev.at(-1)?.content) return prev;
+          return rows;
+        });
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [preview, activeChat, busy, setMessages, setChats]);
+
   async function boot() {
     const settings = await loadSettings();
     if (settings?.language === "en" || settings?.language === "ru") setLang(settings.language);
@@ -105,13 +177,17 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
     const rows = await listChats();
     setChats(rows);
-    const current = rows.find((row) => row.bot_id === (nextBots[0]?.id ?? "a")) ?? rows[0];
+    const requested = new URLSearchParams(window.location.search).get("chat");
+    const current = rows.find((row) => row.id === requested) ?? rows.find((row) => row.bot_id === (nextBots[0]?.id ?? "a")) ?? rows[0];
     if (current) {
       setActiveChat(current.id);
       setActiveBot(current.bot_id);
+      void markChatRead(current.id);
       const loaded = await listMessages(current.id);
       const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
-      setMessages(await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru"));
+      const readyMessages = await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru");
+      setMessages(readyMessages);
+      setQuestion(pendingQuestion(readyMessages));
     } else {
       const first = nextBots[0];
       const chat = await createChat(first?.id ?? "a", t(settings?.language === "en" ? "en" : "ru", "newChat"));
@@ -157,20 +233,23 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   }
 
   async function openBot(id: BotId, list: Bot[] = bots) {
-    setActiveBot(id);
     setDrawer(false);
     setVoiceNote({ kind: "idle" });
     const current = botById(id, list);
     if (preview) {
+      setActiveBot(id);
       setQuestion(null);
       setMessages([msg("g", "p", "assistant", "text", t(lang, "greet", { name: current.name }))]);
       return;
     }
     const existing = chats.find((chat) => chat.bot_id === id);
     if (existing) {
-      setActiveChat(existing.id);
       const loaded = await listMessages(existing.id);
-      setMessages(await ensureGreeting(existing.id, current.name, loaded, lang));
+      const ready = await ensureGreeting(existing.id, current.name, loaded, lang);
+      setActiveChat(existing.id);
+      setActiveBot(id);
+      setMessages(ready);
+      setQuestion(pendingQuestion(ready));
     } else {
       await newChat(id, list);
     }
@@ -198,6 +277,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setActiveChat(chat.id);
     setActiveBot(id);
     setMessages([hello]);
+    setQuestion(null);
   }
 
   async function send(text: string, file?: File) {
@@ -210,6 +290,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     partialRef.current = "";
     setVoiceNote({ kind: "idle" });
     setStatus("");
+    setWorkState("thinking");
+    setLiveSteps([]);
+    stepsRef.current = [];
     abortRef.current = new AbortController();
     try {
       let fileText = "";
@@ -256,6 +339,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         }
       }
       const payload: Record<string, unknown> = {};
+      if (quote) payload.quote = quote;
       if (attached) {
         payload.name = attached.name;
         payload.mime = attached.type;
@@ -276,7 +360,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         payload,
       });
       setMessages((prev) => [...prev, user]);
-      const prompt = fileText ? `${text}\n\nФайл ${attached?.name}:\n${fileText}` : text;
+      const quoted = quote ? `> ${quote}\n\n${text}` : text;
+      const prompt = fileText ? `${quoted}\n\nФайл ${attached?.name}:\n${fileText}` : quoted;
+      setQuote("");
       await runTurn(chatId, prompt, attached, abortRef.current.signal);
       setChats(await listChats());
     } catch (error) {
@@ -296,9 +382,13 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   }
 
   async function runTurn(chatId: string, text: string, file: File | undefined, signal: AbortSignal) {
-    const history = [...messages, { content: text, role: "user" as const }]
+    const history = [...messages, { content: text, role: "user" as const, payload: {} }]
       .slice(-12)
-      .map((item) => `${item.role}: ${item.content}`)
+      .map((item) => {
+        const citedQuote = item.payload && "quote" in item.payload && typeof item.payload.quote === "string" ? item.payload.quote : "";
+        const cited = item.role === "user" && citedQuote ? `> ${citedQuote}\n${item.content}` : item.content;
+        return `${item.role}: ${cited}`;
+      })
       .join("\n");
     let image = "";
     if (file && file.type.startsWith("image/")) image = await fileToJpeg(file);
@@ -309,6 +399,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       role: bot.role,
       image,
       protocol: 2,
+      routines: true,
+      timezone: userTimezone(),
     }, signal, (partial) => {
       partialRef.current = partial;
       setMessages((prev) => {
@@ -319,7 +411,28 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         return [...prev.filter((item) => item.kind !== "stream"), msg(crypto.randomUUID(), chatId, "assistant", "stream", partial)];
       });
     }, (next) => {
-      if (next === "drawing") setStatus(t(lang, "drawing"));
+      if (next === "drawing") {
+        setWorkState("draw");
+        setStatus(t(lang, "drawing"));
+      } else if (next === "search") {
+        setWorkState("search");
+        setStatus(t(lang, "searching"));
+      } else if (next === "read") {
+        setWorkState("read");
+        setStatus(t(lang, "readingPages"));
+      } else if (next === "write") {
+        setWorkState("write");
+        setStatus(t(lang, "writing"));
+      }
+    }, (step) => {
+      setLiveSteps((prev) => {
+        const label = step.kind === "search" ? t(lang, "searching") : step.kind === "read" ? t(lang, "readingPages") : step.kind === "draw" ? t(lang, "drawing") : step.label;
+        const next = { id: step.id, kind: step.kind, label, detail: step.detail, durationMs: step.durationMs };
+        const index = prev.findIndex((item) => item.id === step.id);
+        const updated = index === -1 ? [...prev, next] : prev.map((item, itemIndex) => itemIndex === index ? { ...item, ...next } : item);
+        stepsRef.current = updated;
+        return updated;
+      });
     });
     setMessages((prev) => prev.filter((item) => item.kind !== "stream"));
     if (streamed.image) {
@@ -338,17 +451,53 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       setMessages((prev) => [...prev, row]);
       return;
     }
+    if (streamed.routine) {
+      const draft: RoutineDraft = {
+        name: streamed.routine.name,
+        instruction: streamed.routine.instruction,
+        schedule: streamed.routine.schedule,
+        timezone: userTimezone(),
+        scheduleLabel: streamed.routine.scheduleLabel || describeSchedule(streamed.routine.schedule, lang),
+      };
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "routine",
+        content: draft.name,
+        payload: { ...draft, saved: false },
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
+      return;
+    }
     if (streamed.question) {
       const options = streamed.question.options.includes(t(lang, "other"))
         ? streamed.question.options
         : [...streamed.question.options, t(lang, "other")];
-      await push(chatId, "assistant", streamed.question.title);
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "question",
+        content: streamed.question.title,
+        payload: { options, allowOther: true, multi: streamed.question.multi === true },
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       setBusy(false);
-      setQuestion({ title: streamed.question.title, options, allowOther: true });
+      setQuestion({ title: streamed.question.title, options, allowOther: true, multi: streamed.question.multi === true });
       return;
     }
     if (streamed.status < 400 && streamed.text.trim()) {
-      await push(chatId, "assistant", streamed.text.trim());
+      const sources = streamed.sources?.length ? streamed.sources : readSources(streamed.sources);
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "text",
+        content: streamed.text.trim(),
+        payload: {
+          ...(sources.length ? { sources } : {}),
+          ...(stepsRef.current.length ? { work: stepsRef.current } : {}),
+        },
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       return;
     }
     await push(chatId, "system", t(lang, "chatError"));
@@ -360,8 +509,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
   }
 
-  async function saveBotEdit(next: { name: string; mascot: MascotId }) {
-    const updated = bots.map((item) => (item.id === bot.id ? botWithMascot({ ...item, name: next.name }, next.mascot) : item));
+  async function saveBotEdit(next: { name: string; mascot: MascotId; accent: string }) {
+    const updated = bots.map((item) => (item.id === bot.id ? { ...botWithMascot({ ...item, name: next.name }, next.mascot), accent: next.accent } : item));
     setBots(updated);
     setSheet(null);
     if (!preview) await saveBots(updated);
@@ -373,12 +522,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
   }
 
-  async function addBot(next: { name: string; mascot: MascotId }) {
+  async function addBot(next: { name: string; mascot: MascotId; accent: string }) {
     const created: Bot = {
       id: `bot-${crypto.randomUUID().slice(0, 8)}`,
       name: next.name,
       role: "Помощник",
-      accent: mascotAccent[next.mascot],
+      accent: next.accent || mascotAccent[next.mascot],
       mascot: next.mascot,
       pinned: true,
     };
@@ -447,10 +596,18 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setBusy(true);
     abortRef.current = new AbortController();
     try {
-      await runTurn(item.chat_id, previousUser.content, undefined, abortRef.current.signal);
+      const cited = typeof previousUser.payload.quote === "string" ? `> ${previousUser.payload.quote}\n\n${previousUser.content}` : previousUser.content;
+    await runTurn(item.chat_id, cited, undefined, abortRef.current.signal);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function rateMessage(item: MessageRow, value: "up" | "down") {
+    const feedback = item.payload.feedback === value ? null : value;
+    const payload = { ...item.payload, feedback };
+    setMessages((prev) => prev.map((row) => (row.id === item.id ? { ...row, payload } : row)));
+    if (!preview) await updateMessage(item.id, item.content, payload);
   }
 
   async function saveMessage(item: MessageRow) {
@@ -623,7 +780,14 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           setActiveChat(id);
           setActiveBot(chat.bot_id);
           setDrawer(false);
-          if (!preview) void listMessages(id).then(setMessages);
+          if (!preview) {
+            void markChatRead(id);
+            setChats(chats.map((item) => (item.id === id ? { ...item, unread_count: 0 } : item)));
+            void listMessages(id).then((rows) => {
+              setMessages(rows);
+              setQuestion(pendingQuestion(rows));
+            });
+          }
         }}
         onTogglePin={(id) => void togglePin(id)}
         onDeleteBot={(id) => void removeBot(id)}
@@ -633,13 +797,23 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           <div className="bg-blue/20 px-4 py-2 text-center text-[13px]">{t(lang, "previewBanner")}</div>
         )}
         <header className="flex items-center gap-2 px-3 py-3">
-          <button type="button" onClick={() => setDrawer(true)} className="grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "menu")}>
-            <Menu size={18} />
-          </button>
-          <div className="flex flex-1 flex-col items-center">
-            <Mascot bot={bot} size={52} mood={mood} />
-            <button type="button" onClick={() => setSheet("edit")} className="mt-1 rounded-full bg-panel px-3 py-0.5 text-[13px]" data-testid="bot-name">
-              {bot.name}
+          {secondaryChat ? (
+            <BackButton fallback="/automations" />
+          ) : (
+            <button type="button" onClick={() => setDrawer(true)} className="grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "menu")}>
+              <Menu size={18} />
+            </button>
+          )}
+          <div className="flex flex-1 justify-center">
+            <button
+              type="button"
+              onClick={() => setSheet("edit")}
+              className="flex items-center gap-2 rounded-full bg-panel px-2 py-1"
+              data-testid="bot-pill"
+              style={{ boxShadow: `inset 0 0 0 1px ${bot.accent}` }}
+            >
+              <Mascot bot={bot} size={28} mood={mood} />
+              <span className="pr-1 text-[14px] font-medium">{bot.name}</span>
             </button>
           </div>
           <button type="button" onClick={() => setSheet("edit")} className="grid h-10 w-10 place-items-center rounded-full bg-panel" aria-label="more">
@@ -651,39 +825,78 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
-          {visible.filter((item) => !(question && item.role === "assistant" && item.content === question.title)).map((item) => (
-            <MessageView
-              key={item.id}
-              lang={lang}
-              item={item}
-              editing={editingId === item.id}
-              onEdit={(row) => setEditingId(row.id)}
-              onSaveEdit={(row, text) => void commitEdit(row, text)}
-              onCancelEdit={() => setEditingId(null)}
-              onRegenerate={(row) => void regenerate(row)}
-              onSave={(row) => void saveMessage(row)}
-              onPreview={setArtifact}
-              onImage={setLightbox}
-            />
-          ))}
-          {busy && !streaming && (
-            <div className="flex items-center gap-1.5 px-1" aria-label={status || t(lang, "thinking")}>
-              {[0, 1, 2].map((index) => (
-                <motion.span
-                  key={index}
-                  className="h-2 w-2 rounded-full bg-mute"
-                  animate={reduce ? undefined : { opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
-                  transition={{ duration: 0.9, repeat: Infinity, delay: index * 0.12 }}
-                />
-              ))}
-              {status && <span className="ml-2 text-[13px] text-mute">{status}</span>}
+          {visible.filter((item) => !(question && item.kind === "question" && item.content === question.title)).map((item) => (
+            item.kind === "approval" ? (
+              <ApprovalCard
+                key={item.id}
+                lang={lang}
+                text={item.content}
+                resolved={item.payload.approval_status === "approved" || item.payload.approval_status === "rejected" ? item.payload.approval_status : null}
+                onResolve={(approved) => {
+                  const runId = typeof item.payload.routine_run_id === "string" ? item.payload.routine_run_id : "";
+                  if (!runId) return;
+                  void resolveApproval(runId, approved)
+                    .then(() => updateMessage(item.id, item.content, { ...item.payload, approval_status: approved ? "approved" : "rejected" }))
+                    .then(() => listMessages(item.chat_id).then(setMessages));
+                }}
+              />
+            ) : item.kind === "routine" && item.payload.saved !== true ? (
+              <RoutineCard
+                key={item.id}
+                lang={lang}
+                draft={{
+                  name: String(item.payload.name || item.content),
+                  instruction: String(item.payload.instruction || ""),
+                  schedule: String(item.payload.schedule || ""),
+                  timezone: String(item.payload.timezone || userTimezone()),
+                  scheduleLabel: String(item.payload.scheduleLabel || ""),
+                }}
+                onDismiss={() => void updateMessage(item.id, item.content, { ...item.payload, saved: true })}
+                onSave={(draft) => {
+                  void saveRoutine(draft, activeBot).then(async () => {
+                    await updateMessage(item.id, t(lang, "routineSaved"), { ...item.payload, ...draft, saved: true });
+                    setMessages(await listMessages(item.chat_id));
+                  });
+                }}
+              />
+            ) : (
+            <div key={item.id} className="space-y-2">
+              <MessageView
+                lang={lang}
+                item={item}
+                editing={editingId === item.id}
+                onEdit={(row) => setEditingId(row.id)}
+                onSaveEdit={(row, text) => void commitEdit(row, text)}
+                onCancelEdit={() => setEditingId(null)}
+                onRegenerate={(row) => void regenerate(row)}
+                onSave={(row) => void saveMessage(row)}
+                onFeedback={(row, value) => void rateMessage(row, value)}
+                onPreview={setArtifact}
+                onImage={setLightbox}
+                onSources={setOpenSources}
+                accent={bot.accent}
+              />
+              {item.role === "assistant" && Array.isArray(item.payload.work) && item.payload.work.length > 0 && (
+                <WorkTrace lang={lang} accent={bot.accent} state="done" label={t(lang, "workTrace")} steps={item.payload.work as WorkStep[]} compact />
+              )}
             </div>
+            )
+          ))}
+          {(busy || streaming) && (
+            <WorkTrace
+              lang={lang}
+              accent={bot.accent}
+              state={workState}
+              label={status || t(lang, "thinking")}
+              steps={liveSteps}
+            />
           )}
           {question && (
             <QuestionCard
               key={question.title}
               lang={lang}
               question={question}
+              accent={bot.accent}
               onClose={() => setQuestion(null)}
               onPick={(value) => {
                 setQuestion(null);
@@ -712,6 +925,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           busy={busy}
           listening={voiceNote.kind === "listening"}
           pendingFile={pendingFile}
+          quote={quote}
+          onClearQuote={() => setQuote("")}
           onSend={(text, file) => void send(text, file)}
           onAttach={(file) => setPendingFile(file)}
           onClearFile={() => setPendingFile(null)}
@@ -721,6 +936,25 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           onVoice={() => void startVoice()}
         />
       </section>
+      {quoteAt && (
+        <button
+          type="button"
+          data-testid="quote-selection"
+          className="fixed z-30 flex items-center gap-1 rounded-full bg-raised px-3 py-2 text-[13px] shadow-[var(--shadow-sheet)]"
+          style={{ top: quoteAt.top, left: quoteAt.left }}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const text = window.getSelection()?.toString().trim() ?? "";
+            if (text) setQuote(text.slice(0, 500));
+            setQuoteAt(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+        >
+          <MessageSquareQuote size={16} />
+          {t(lang, "quote")}
+        </button>
+      )}
+      {openSources && <SourcesPanel lang={lang} sources={openSources} onClose={() => setOpenSources(null)} />}
       {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} downloadLabel={t(lang, "download")} />}
       {artifact && <ArtifactPanel lang={lang} code={artifact} onClose={() => setArtifact("")} />}
       {sheet === "add" && (
@@ -729,6 +963,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           title={t(lang, "addBot")}
           initialName="Нова"
           initialMascot={nextMascot(bots.map((item) => item.mascot))}
+          initialAccent={mascotAccent[nextMascot(bots.map((item) => item.mascot))]}
           onClose={() => setSheet(null)}
           onSave={(next) => void addBot(next)}
         />
@@ -739,6 +974,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           title={t(lang, "nameAsk")}
           initialName={bot.name}
           initialMascot={bot.mascot}
+          initialAccent={bot.accent}
           onClose={() => setSheet(null)}
           onSave={(next) => void saveBotEdit(next)}
         />

@@ -4,6 +4,7 @@ import { AudioLines, Camera, File, Image as ImageIcon, Mic, Plus, Square, X } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
+import { inkOn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function Composer({
@@ -14,6 +15,8 @@ export function Composer({
   busy,
   listening,
   pendingFile,
+  quote,
+  onClearQuote,
   onSend,
   onAttach,
   onClearFile,
@@ -29,6 +32,8 @@ export function Composer({
   busy?: boolean;
   listening?: boolean;
   pendingFile?: File | null;
+  quote?: string;
+  onClearQuote?: () => void;
   onSend: (text: string, file?: File) => void;
   onAttach: (file: File) => void;
   onClearFile?: () => void;
@@ -59,10 +64,19 @@ export function Composer({
     if ((!value && !pendingFile) || disabled) return;
     onSend(value || pendingFile?.name || "", pendingFile ?? undefined);
     setText("");
+    onClearQuote?.();
   }
 
   return (
     <div className="relative mx-auto w-full max-w-3xl px-3 pb-[max(12px,var(--safe-bottom))] pt-2">
+      {quote && (
+        <div className="mb-2 flex items-center gap-2 rounded-2xl bg-panel px-3 py-2" data-testid="quote-chip">
+          <span className="min-w-0 flex-1 truncate text-[13px] text-mute">{quote}</span>
+          <button type="button" onClick={onClearQuote} className="grid h-8 w-8 place-items-center rounded-full text-mute" aria-label={t(lang, "close")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {pendingFile && (
         <div className="mb-2 flex items-center gap-3 rounded-2xl bg-panel px-3 py-2" data-testid="pending-file">
           {preview ? (
@@ -144,8 +158,8 @@ export function Composer({
             else if (text.trim() || pendingFile) submit();
             else onVoice();
           }}
-          className="grid h-10 w-10 place-items-center rounded-full text-black"
-          style={{ background: accent }}
+          className="grid h-10 w-10 place-items-center rounded-full"
+          style={{ background: accent, color: inkOn(accent) }}
           aria-label={busy ? t(lang, "stop") : text.trim() || pendingFile ? t(lang, "send") : "voice"}
         >
           {busy ? <Square size={14} fill="currentColor" /> : text.trim() || pendingFile ? "↑" : <AudioLines size={18} />}

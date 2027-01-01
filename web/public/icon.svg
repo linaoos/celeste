@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="56" fill="#07080c"/>
+  <defs>
+    <radialGradient id="orb" cx="38%" cy="32%" r="70%">
+      <stop offset="0" stop-color="#d7ecff"/>
+      <stop offset="0.45" stop-color="#6d7cff"/>
+      <stop offset="1" stop-color="#3a2a88"/>
+    </radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <circle cx="128" cy="128" r="78" fill="url(#orb)" filter="url(#glow)"/>
+  <circle cx="104" cy="100" r="16" fill="#ffffff" opacity="0.55"/>
+</svg>

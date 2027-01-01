@@ -1,8 +1,11 @@
+import { collectSources, stripCitationMarkers } from "./sources.ts";
+
 const env = (name: string) => Deno.env.get(name) ?? "";
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
 const tools = [
+  { type: "web_search" },
   {
     type: "function",
     name: "generate_image",
@@ -32,8 +35,27 @@ const tools = [
           minItems: 2,
           maxItems: 6,
         },
+        multi: { type: "boolean" },
       },
       required: ["question", "options"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
+    name: "create_routine",
+    description:
+      "Propose a scheduled routine when the user asks for a recurring task, digest, reminder, or automation. Do not claim it is already saved. Return a short name, the instruction to run later, a 5-field cron schedule, an IANA timezone, and a human schedule label in the user's language.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        instruction: { type: "string" },
+        schedule: { type: "string", description: "Five-field cron, for example 0 8 * * 1-5" },
+        timezone: { type: "string", description: "IANA timezone, for example Europe/Moscow" },
+        schedule_label: { type: "string", description: "Human schedule in the user's language" },
+      },
+      required: ["name", "instruction", "schedule", "timezone"],
       additionalProperties: false,
     },
   },
@@ -146,6 +168,8 @@ Deno.serve(async (req) => {
     // main and the current preview only read text deltas. Structured image and
     // question events are opt-in so those clients do not fall back to a second request.
     const protocol2 = b.protocol === 2;
+    const routines = b.routines === true;
+    const timezone = typeof b.timezone === "string" && b.timezone.length < 64 ? b.timezone : "Europe/Moscow";
     const image = typeof b.image === "string" && b.image.length < 400000 ? b.image : "";
     const payloadInput = image
       ? [{
@@ -176,12 +200,15 @@ Deno.serve(async (req) => {
           "Если пользователь просит HTML-анимацию, HTML-пример или код страницы, верни один блок ```html с полной рабочей страницей. Не отказывайся от HTML, когда просят анимацию или пример. " +
           "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
           "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
+          "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
           "Если во вложении есть текст файла, опирайся на этот текст. " +
+          "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
           "Не вызывай инструменты телефона.",
         input: payloadInput,
         tools,
         tool_choice: "auto",
         parallel_tool_calls: false,
+        include: ["web_search_call.action.sources"],
         max_output_tokens: 1800,
       }),
     });
@@ -198,6 +225,10 @@ Deno.serve(async (req) => {
         let text = "";
         let callName = "";
         let callArgs = "";
+        let completed: unknown = null;
+        let searchStep = "";
+        let wrote = false;
+        const stepStarted = Date.now();
         const send = (data: unknown) =>
           controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"));
         const finishTool = async () => {
@@ -214,7 +245,7 @@ Deno.serve(async (req) => {
               }
               return true;
             }
-            if (protocol2) send({ status: "drawing" });
+            if (protocol2) send({ status: "drawing", step: { id: "draw", kind: "draw", label: "draw", phase: "start" } });
             const drawn = await draw(prompt, key);
             if (!drawn) {
               if (protocol2) send({ error: "image failed" });
@@ -251,12 +282,31 @@ Deno.serve(async (req) => {
               : [];
             if (question && options.length >= 2) {
               if (protocol2) {
-                send({ question: { title: question.slice(0, 240), options } });
+                send({ question: { title: question.slice(0, 240), options, multi: args.multi === true } });
                 return true;
               }
               const other = lang === "English" ? "Other" : "Другое";
               const listed = options.includes(other) ? options : [...options, other];
               const plain = [question.slice(0, 240), ...listed.map((option, index) => `${index + 1}. ${option}`)].join("\n");
+              send({ delta: plain });
+              text = plain;
+              return true;
+            }
+          }
+          if (callName === "create_routine") {
+            const name = typeof args.name === "string" ? args.name.trim().slice(0, 120) : "";
+            const instruction = typeof args.instruction === "string" ? args.instruction.trim().slice(0, 4000) : "";
+            const schedule = typeof args.schedule === "string" ? args.schedule.trim().slice(0, 200) : "";
+            const zone = typeof args.timezone === "string" && args.timezone.trim() ? args.timezone.trim().slice(0, 64) : timezone;
+            const label = typeof args.schedule_label === "string" ? args.schedule_label.trim().slice(0, 120) : schedule;
+            if (name && instruction && schedule) {
+              if (protocol2 && routines) {
+                send({ routine: { name, instruction, schedule, timezone: zone, scheduleLabel: label } });
+                return true;
+              }
+              const plain = lang === "English"
+                ? `Proposed routine "${name}": ${instruction}. Schedule: ${label} (${zone}).`
+                : `Предлагаю рутину «${name}»: ${instruction}. Расписание: ${label} (${zone}).`;
               send({ delta: plain });
               text = plain;
               return true;
@@ -294,12 +344,31 @@ Deno.serve(async (req) => {
                   if (typeof event.item.name === "string") callName = event.item.name;
                   if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
                 }
+                if (type.includes("web_search") || event.item?.type === "web_search_call") {
+                  const action = event.item?.action || event.action || {};
+                  const reading = action.type === "open_page" || action.type === "find_in_page";
+                  const detail = typeof action.url === "string" ? action.url : typeof action.query === "string" ? action.query : "";
+                  if (!searchStep) {
+                    searchStep = reading ? "read" : "search";
+                    send({ status: reading ? "read" : "search", step: { id: "search", kind: searchStep, label: reading ? "read" : "search", detail, phase: "start" } });
+                  }
+                }
+                if (event.response && typeof event.response === "object") completed = event.response;
+                else if (Array.isArray(event.citations) || Array.isArray(event.output)) completed = event;
                 const delta = event.delta ?? "";
                 if (
                   typeof delta === "string" &&
                   delta &&
                   (type === "response.output_text.delta" || type === "response.text.delta" || !type)
                 ) {
+                  if (searchStep) {
+                    send({ step: { id: "search", kind: searchStep, label: searchStep, phase: "end", durationMs: Date.now() - stepStarted } });
+                    searchStep = "";
+                  }
+                  if (!wrote) {
+                    wrote = true;
+                    send({ status: "write" });
+                  }
                   text += delta;
                   send({ delta });
                 }
@@ -309,8 +378,10 @@ Deno.serve(async (req) => {
             }
           }
           const handled = await finishTool();
-          if (!handled) send({ done: true, text });
-          else send({ done: true, text });
+          const clean = stripCitationMarkers(text);
+          const sources = collectSources(completed, text);
+          if (!handled) send({ done: true, text: clean || text, sources });
+          else send({ done: true, text: clean || text, sources });
         } catch {
           send({ error: "stream failed" });
         } finally {

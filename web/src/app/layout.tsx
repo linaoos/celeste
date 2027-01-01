@@ -11,7 +11,13 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Ybot",
   description: "Ybot — личный помощник с агентом Celeste",
-  icons: { icon: "/ybot-logo.svg" },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: "/apple-icon.png",
+  },
 };
 
 export const viewport: Viewport = {
