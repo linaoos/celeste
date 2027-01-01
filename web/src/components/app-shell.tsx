@@ -111,7 +111,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       setActiveBot(current.bot_id);
       const loaded = await listMessages(current.id);
       const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
-      setMessages(await ensureGreeting(current.id, currentBot?.name ?? "Celeste", loaded, settings?.language === "en" ? "en" : "ru"));
+      setMessages(await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru"));
     } else {
       const first = nextBots[0];
       const chat = await createChat(first?.id ?? "a", t(settings?.language === "en" ? "en" : "ru", "newChat"));
@@ -119,7 +119,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         chat_id: chat.id,
         role: "assistant",
         kind: "text",
-        content: t(settings?.language === "en" ? "en" : "ru", "greet", { name: first?.name ?? "Celeste" }),
+        content: t(settings?.language === "en" ? "en" : "ru", "greet", { name: first?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста") }),
         payload: {},
       });
       setChats([chat]);
@@ -538,6 +538,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   }
 
   async function startVoice() {
+    setVoiceNote({ kind: "idle" });
     if (voicePhase !== "idle" && voicePhase !== "failed") {
       voiceRef.current?.stop();
       voiceRef.current = null;
@@ -650,7 +651,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
-          {visible.map((item) => (
+          {visible.filter((item) => !(question && item.role === "assistant" && item.content === question.title)).map((item) => (
             <MessageView
               key={item.id}
               lang={lang}
@@ -680,6 +681,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           )}
           {question && (
             <QuestionCard
+              key={question.title}
               lang={lang}
               question={question}
               onClose={() => setQuestion(null)}
@@ -713,6 +715,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           onSend={(text, file) => void send(text, file)}
           onAttach={(file) => setPendingFile(file)}
           onClearFile={() => setPendingFile(null)}
+          onInteract={() => setVoiceNote({ kind: "idle" })}
           onMic={() => startDictation()}
           onStop={() => abortRef.current?.abort()}
           onVoice={() => void startVoice()}

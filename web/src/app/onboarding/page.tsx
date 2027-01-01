@@ -7,7 +7,7 @@ import { QuestionCard } from "@/components/question-card";
 import { Composer } from "@/components/composer";
 import { botsFromSettings, loadSettings, saveBots } from "@/lib/data";
 import { t } from "@/lib/i18n";
-import { defaultBots, mascotAccent, type Bot } from "@/lib/types";
+import { defaultBots, mascotAccent, mascotLabel, type Bot } from "@/lib/types";
 
 export default function OnboardingPage() {
   const lang = "ru" as const;
@@ -30,14 +30,18 @@ export default function OnboardingPage() {
         router.replace("/chat");
         return;
       }
-      setBots(botsFromSettings(settings ?? null));
+      setBots(botsFromSettings(settings ?? null).map((item) => (
+        item.mascot === "celeste" && item.name === "Celeste" ? { ...item, name: "Селеста" } : item
+      )));
       setReady(true);
     });
   }, [router]);
 
+  const shownName = step === 0 && (bot.name === "Celeste" || bot.name === "Селеста") ? mascotLabel[bot.mascot] : bot.name;
+
   const question = useMemo(() => {
     if (step === 0) {
-      return { title: t(lang, "nameAsk"), options: ["Celeste", "Ари", "Киви", t(lang, "other")], allowOther: true };
+      return { title: t(lang, "nameAsk"), options: ["Селеста", "Ари", "Киви", t(lang, "other")], allowOther: true };
     }
     if (step === 1) {
       return {
@@ -93,15 +97,15 @@ export default function OnboardingPage() {
       </div>
       <div className="mt-4 flex flex-col items-center">
         <Mascot bot={bot} size={72} />
-        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]">{bot.name}</div>
+        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]">{mascotLabel[bot.mascot]}</div>
       </div>
       <p className="mt-8 text-[22px] leading-8">
-        {step === 0 ? t(lang, "firstGreet", { name: bot.name }) : t(lang, "greet", { name: bot.name })}
+        {step === 0 ? t(lang, "firstGreet", { name: shownName }) : t(lang, "greet", { name: bot.name })}
       </p>
       <div className="mt-5 min-h-0 flex-1 overflow-auto">
-        <QuestionCard lang={lang} question={question} onPick={(value) => void answer(value)} />
+        <QuestionCard key={step} lang={lang} question={question} onPick={(value) => void answer(value)} />
       </div>
-      {step === 0 && bots[0].name !== "Celeste" && (
+      {step === 0 && bots[0].name !== "Celeste" && bots[0].name !== "Селеста" && (
         <p className="mt-4 text-[17px]">{t(lang, "niceToMeet", { name: bots[0].name })}</p>
       )}
       <div className="mt-auto">

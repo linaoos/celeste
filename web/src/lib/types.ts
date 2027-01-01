@@ -63,5 +63,5 @@ export function nextMascot(used: MascotId[]): MascotId {
 }
 
 export const defaultBots = (): Bot[] => [
-  { id: "a", name: "Celeste", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
+  { id: "a", name: "Селеста", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
 ];

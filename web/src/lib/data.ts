@@ -69,7 +69,7 @@ export function botsFromSettings(settings: SettingsView | null): Bot[] {
     used.push(mascot);
     return {
       id: String(row.id || (index === 0 ? "a" : `bot-${index}`)),
-      name: String(row.name || (index === 0 ? "Celeste" : `Бот ${index + 1}`)).slice(0, 24),
+      name: String(row.name || (index === 0 ? "Селеста" : `Бот ${index + 1}`)).slice(0, 24),
       role: String(row.role || fallback[0].role).slice(0, 40),
       accent: mascotAccent[mascot],
       mascot,

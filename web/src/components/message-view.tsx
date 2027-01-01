@@ -2,7 +2,7 @@
 
 import { Bookmark, Copy, Download, Pencil, RefreshCw, Play } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -42,6 +42,23 @@ export function MessageView({
 }) {
   const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState(item.content);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const node = editRef.current;
+    if (!node || !editing) return;
+    node.style.height = "auto";
+    const line = Number.parseFloat(getComputedStyle(node).lineHeight) || 22;
+    const cap = Math.max(line * 4, Math.floor((window.innerHeight * 0.5) / line) * line);
+    const next = Math.min(node.scrollHeight, cap);
+    node.style.height = `${Math.max(line * 3, next)}px`;
+    node.style.overflowY = node.scrollHeight > cap + 1 ? "auto" : "hidden";
+  }, [draft, editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    editRef.current?.closest("form")?.scrollIntoView({ block: "nearest" });
+  }, [editing]);
   const reduce = useReducedMotion();
   const image = typeof item.payload?.image === "string" ? item.payload.image : typeof item.payload?.url === "string" && item.kind === "image" ? item.payload.url : "";
   const fileName = typeof item.payload?.name === "string" ? item.payload.name : "";
@@ -77,8 +94,7 @@ export function MessageView({
           )}
           {editing ? (
             <form
-              className="flex flex-col gap-2"
-              ref={(node) => node?.scrollIntoView({ block: "center" })}
+              className="flex w-[min(72vw,28rem)] max-w-full flex-col"
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = draft.trim();
@@ -86,12 +102,13 @@ export function MessageView({
               }}
             >
               <textarea
+                ref={editRef}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                className="min-h-20 w-full resize-none bg-transparent outline-none"
+                className="block max-h-[50vh] min-h-20 w-full resize-none bg-transparent leading-6 outline-none"
                 data-testid="edit-input"
               />
-              <div className="flex justify-end gap-2 text-[12px]">
+              <div className="mt-3 flex shrink-0 justify-end gap-4 border-t border-white/10 pt-2 text-[13px]">
                 <button type="button" onClick={onCancelEdit}>{t(lang, "cancel")}</button>
                 <button type="submit">{t(lang, "save")}</button>
               </div>

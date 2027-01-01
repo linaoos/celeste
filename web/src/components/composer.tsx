@@ -20,6 +20,7 @@ export function Composer({
   onMic,
   onVoice,
   onStop,
+  onInteract,
 }: {
   lang: Lang;
   placeholder: string;
@@ -34,6 +35,7 @@ export function Composer({
   onMic: () => void;
   onVoice: () => void;
   onStop?: () => void;
+  onInteract?: () => void;
 }) {
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState(false);
@@ -97,7 +99,10 @@ export function Composer({
       <div className="flex items-center gap-2 rounded-full bg-panel px-2 py-1.5">
         <button
           type="button"
-          onClick={() => setSheet((v) => !v)}
+          onClick={() => {
+            onInteract?.();
+            setSheet((v) => !v);
+          }}
           className="grid h-10 w-10 place-items-center rounded-full text-white"
           aria-label={t(lang, "attach")}
         >
@@ -105,7 +110,11 @@ export function Composer({
         </button>
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onFocus={() => onInteract?.()}
+          onChange={(e) => {
+            onInteract?.();
+            setText(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -117,7 +126,10 @@ export function Composer({
         />
         <button
           type="button"
-          onClick={onMic}
+          onClick={() => {
+            onInteract?.();
+            onMic();
+          }}
           className={cn("grid h-10 w-10 place-items-center", listening ? "text-[#ff7a6e]" : "text-white")}
           aria-label={listening ? t(lang, "stopListening") : "mic"}
           aria-pressed={listening}
@@ -126,7 +138,12 @@ export function Composer({
         </button>
         <button
           type="button"
-          onClick={busy ? onStop : text.trim() || pendingFile ? submit : onVoice}
+          onClick={() => {
+            onInteract?.();
+            if (busy) onStop?.();
+            else if (text.trim() || pendingFile) submit();
+            else onVoice();
+          }}
           className="grid h-10 w-10 place-items-center rounded-full text-black"
           style={{ background: accent }}
           aria-label={busy ? t(lang, "stop") : text.trim() || pendingFile ? t(lang, "send") : "voice"}

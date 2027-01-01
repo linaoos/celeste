@@ -21,8 +21,17 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   });
 
   await signUp(page);
+  await expect(page.getByText("Селеста", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Привет! Я Селеста")).toBeVisible();
+  await expect(page.getByText("Celeste")).toHaveCount(0);
   await page.getByRole("button", { name: "Другое" }).click();
   await expect(page.getByPlaceholder("Свой ответ")).toBeVisible();
+  await page.getByPlaceholder("Свой ответ").fill("Луна");
+  await page.getByRole("button", { name: "Отправить" }).click();
+  await expect(page.getByText("С чего начнём")).toBeVisible();
+  await expect(page.getByPlaceholder("Свой ответ")).toHaveCount(0);
+  await page.getByRole("button", { name: "‹" }).click();
+  await page.getByRole("button", { name: "Другое" }).click();
   await page.getByPlaceholder("Свой ответ").fill("Ари");
   await page.getByRole("button", { name: "Отправить" }).click();
   await page.getByRole("button", { name: "Пропустить" }).click();
@@ -77,7 +86,7 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await page.getByRole("button", { name: "Пропустить" }).click();
   await page.waitForURL(/\/chat/);
   await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
-  await expect(page.getByText("Привет! Я Celeste")).toBeVisible();
+  await expect(page.getByText("Привет! Я Селеста")).toBeVisible();
 
   await page.getByTestId("file-input").setInputFiles({
     name: "notes.txt",
@@ -133,7 +142,7 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await expect(page.getByLabel("Стоп")).toBeVisible();
   await page.waitForTimeout(1500);
   await page.getByLabel("Стоп").click();
-  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last())).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last()).first()).toBeVisible({ timeout: 15_000 });
   await page.reload();
-  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last())).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last()).first()).toBeVisible({ timeout: 15_000 });
 });
