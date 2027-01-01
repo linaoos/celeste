@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, Camera, File, Image as ImageIcon, Mic, Plus, Square, X } from "lucide-react";
+import { AudioLines, Camera, Expand, File, Image as ImageIcon, Mic, Plus, Square, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
@@ -14,12 +14,13 @@ export function Composer({
   disabled,
   busy,
   listening,
-  pendingFile,
+  pendingFiles,
   quote,
   onClearQuote,
   onSend,
   onAttach,
-  onClearFile,
+  onRemoveFile,
+  onPreviewFile,
   onMic,
   onVoice,
   onStop,
@@ -31,12 +32,13 @@ export function Composer({
   disabled?: boolean;
   busy?: boolean;
   listening?: boolean;
-  pendingFile?: File | null;
+  pendingFiles?: File[];
   quote?: string;
   onClearQuote?: () => void;
-  onSend: (text: string, file?: File) => void;
-  onAttach: (file: File) => void;
-  onClearFile?: () => void;
+  onSend: (text: string, files?: File[]) => void;
+  onAttach: (files: File[]) => void;
+  onRemoveFile?: (index: number) => void;
+  onPreviewFile?: (file: File) => void;
   onMic: () => void;
   onVoice: () => void;
   onStop?: () => void;
@@ -45,26 +47,35 @@ export function Composer({
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState(false);
   const reduce = useReducedMotion();
-  const preview = useMemo(() => {
-    if (!pendingFile || !pendingFile.type.startsWith("image/")) return "";
-    return URL.createObjectURL(pendingFile);
-  }, [pendingFile]);
+  const files = pendingFiles ?? [];
+  const previews = useMemo(
+    () => (pendingFiles ?? []).map((file) => (file.type.startsWith("image/") ? URL.createObjectURL(file) : "")),
+    [pendingFiles],
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const mediaRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     return () => {
-      if (preview) URL.revokeObjectURL(preview);
+      previews.forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
     };
-  }, [preview]);
+  }, [previews]);
 
   function submit() {
     const value = text.trim();
-    if ((!value && !pendingFile) || disabled) return;
-    onSend(value || pendingFile?.name || "", pendingFile ?? undefined);
+    if ((!value && files.length === 0) || disabled) return;
+    onSend(value || files[0]?.name || "", files);
     setText("");
     onClearQuote?.();
+  }
+
+  function takeFiles(list: FileList | null) {
+    const room = Math.max(0, 10 - files.length);
+    const next = [...(list ?? [])].slice(0, room);
+    if (next.length) onAttach(next);
   }
 
   return (
@@ -77,23 +88,38 @@ export function Composer({
           </button>
         </div>
       )}
-      {pendingFile && (
-        <div className="mb-2 flex items-center gap-3 rounded-2xl bg-panel px-3 py-2" data-testid="pending-file">
-          {preview ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={preview} alt="" className="h-12 w-12 rounded-xl object-cover" />
-          ) : (
-            <span className="grid h-12 w-12 place-items-center rounded-xl bg-raised text-mute">
-              <File size={18} />
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[14px]">{pendingFile.name}</div>
-            <div className="text-[12px] text-mute">{t(lang, "fileAttached")}</div>
-          </div>
-          <button type="button" onClick={onClearFile} className="grid h-8 w-8 place-items-center rounded-full text-mute" aria-label={t(lang, "close")}>
-            <X size={16} />
-          </button>
+      {files.length > 0 && (
+        <div className="mb-2 flex gap-2 overflow-x-auto pb-1" data-testid="pending-file">
+          {files.map((file, index) => (
+            <div key={`${file.name}-${index}`} className="relative h-[72px] w-[72px] shrink-0">
+              {previews[index] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={previews[index]} alt="" className="h-[72px] w-[72px] rounded-2xl object-cover" />
+              ) : (
+                <span className="grid h-[72px] w-[72px] place-items-center rounded-2xl bg-panel text-mute" title={file.name}>
+                  <File size={18} />
+                </span>
+              )}
+              {previews[index] && (
+                <button
+                  type="button"
+                  onClick={() => onPreviewFile?.(file)}
+                  className="absolute bottom-1 right-1 grid h-6 w-6 place-items-center rounded-full bg-black/70 text-white"
+                  aria-label={t(lang, "expand")}
+                >
+                  <Expand size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRemoveFile?.(index)}
+                className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full bg-black text-white"
+                aria-label={t(lang, "close")}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
         </div>
       )}
       <AnimatePresence>
@@ -155,24 +181,24 @@ export function Composer({
           onClick={() => {
             onInteract?.();
             if (busy) onStop?.();
-            else if (text.trim() || pendingFile) submit();
+            else if (text.trim() || files.length) submit();
             else onVoice();
           }}
           className="grid h-10 w-10 place-items-center rounded-full"
           style={{ background: accent, color: inkOn(accent) }}
-          aria-label={busy ? t(lang, "stop") : text.trim() || pendingFile ? t(lang, "send") : "voice"}
+          aria-label={busy ? t(lang, "stop") : text.trim() || files.length ? t(lang, "send") : "voice"}
         >
-          {busy ? <Square size={14} fill="currentColor" /> : text.trim() || pendingFile ? "↑" : <AudioLines size={18} />}
+          {busy ? <Square size={14} fill="currentColor" /> : text.trim() || files.length ? "↑" : <AudioLines size={18} />}
         </button>
       </div>
       <input
         ref={mediaRef}
         type="file"
         accept="image/*,video/*"
+        multiple
         className="hidden"
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAttach(file);
+          takeFiles(e.target.files);
           e.target.value = "";
           setSheet(false);
         }}
@@ -184,8 +210,7 @@ export function Composer({
         capture="environment"
         className="hidden"
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAttach(file);
+          takeFiles(e.target.files);
           e.target.value = "";
           setSheet(false);
         }}
@@ -194,11 +219,11 @@ export function Composer({
         ref={fileRef}
         type="file"
         accept=".txt,.md,.csv,.json,.pdf,.ts,.tsx,.js,.py,.css,.html,.xml,.yml,.yaml,.log,text/*,application/pdf,application/json,image/*"
+        multiple
         className="hidden"
         data-testid="file-input"
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onAttach(file);
+          takeFiles(e.target.files);
           e.target.value = "";
           setSheet(false);
         }}

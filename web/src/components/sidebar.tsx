@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Clock3, Folder, KeyRound, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
+import { BookOpen, Clock3, Folder, KeyRound, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
@@ -65,14 +65,14 @@ export function Sidebar({
   }, [preview]);
 
   const body = (
-    <div className="flex h-full flex-col px-4 pb-[max(16px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))]">
-      <div className="mb-4 flex items-center gap-3">
+    <div className="flex h-full min-h-0 flex-col px-4 pb-[max(16px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))]">
+      <div className="mb-4 flex shrink-0 items-center gap-3">
         <span className="text-[18px] font-semibold">Ybot</span>
         <button type="button" onClick={() => setDrawer(false)} className="ml-auto grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "close")}>
-          ×
+          <X size={18} />
         </button>
       </div>
-      <label className="mb-4 flex h-11 items-center rounded-full bg-panel px-4 text-mute">
+      <label className="mb-4 flex h-11 shrink-0 items-center rounded-full bg-panel px-4 text-mute">
         <Search size={18} />
         <input
           value={query}
@@ -81,6 +81,7 @@ export function Sidebar({
           className="ml-3 min-w-0 flex-1 bg-transparent text-[15px] text-text outline-none placeholder:text-mute"
         />
       </label>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="sidebar-scroll">
       <nav className="flex flex-col gap-1 text-[17px]">
         <SideLink href={`${prefix}/automations`} icon={<Clock3 size={18} />} label={t(lang, "automations")} />
         {!preview && <SideLink href="/settings" icon={<KeyRound size={18} />} label={t(lang, "settings")} />}
@@ -138,7 +139,7 @@ export function Sidebar({
         </>
       )}
       <div className="mt-5 text-[13px] uppercase tracking-wide text-mute">{t(lang, "recents")}</div>
-      <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-auto">
+      <div className="mt-2 space-y-1">
         {filtered.length === 0 && <p className="px-2 text-[14px] text-mute">{query ? t(lang, "searchEmpty") : t(lang, "emptyRecents")}</p>}
         {filtered.map((chat) => (
           <div key={chat.id} className="flex items-center gap-1 rounded-xl hover:bg-panel">
@@ -195,7 +196,8 @@ export function Sidebar({
           </div>
         ))}
       </div>
-      <div className="mt-3 flex items-center gap-3 rounded-[18px] bg-panel px-3 py-2">
+      </div>
+      <div className="mt-3 flex shrink-0 items-center gap-3 rounded-[18px] bg-panel px-3 py-2">
         <span className="grid h-9 w-9 place-items-center rounded-full bg-raised text-[14px] font-semibold">
           {(email || "Y").slice(0, 1).toUpperCase()}
         </span>
