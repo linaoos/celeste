@@ -1,25 +1,77 @@
+import { z } from "zod";
 import { createClient } from "./supabase/client";
-import { defaultBots, extraBotPalette, type Bot, type BotId, type ChatRow, type MessageRow } from "./types";
+import {
+  defaultBots,
+  isMascotId,
+  mascotAccent,
+  mascotIds,
+  nextMascot,
+  type Bot,
+  type BotId,
+  type ChatRow,
+  type MascotId,
+  type MessageRow,
+} from "./types";
 
-export async function loadSettings() {
+const colleagueSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  role: z.string().optional(),
+  mascot: z.string().optional(),
+});
+
+const settingsSchema = z.object({
+  language: z.string().nullable().optional(),
+  onboarded: z.boolean().nullable().optional(),
+  colleagues: z.array(colleagueSchema).optional(),
+});
+
+const chatSchema = z.object({
+  id: z.string(),
+  bot_id: z.string(),
+  title: z.string(),
+  pinned: z.boolean(),
+  updated_at: z.string(),
+});
+
+const messageSchema = z.object({
+  id: z.string(),
+  chat_id: z.string(),
+  role: z.enum(["user", "assistant", "system", "tool"]),
+  kind: z.string(),
+  content: z.string(),
+  payload: z.record(z.string(), z.unknown()).catch({}),
+  created_at: z.string(),
+});
+
+export type SettingsView = {
+  language?: string | null;
+  onboarded?: boolean | null;
+  colleagues?: z.infer<typeof colleagueSchema>[];
+};
+
+export async function loadSettings(): Promise<SettingsView | null> {
   const supabase = createClient();
   const { data } = await supabase.from("settings").select("*").maybeSingle();
-  return data as Record<string, unknown> | null;
+  const parsed = settingsSchema.safeParse(data);
+  return parsed.success ? parsed.data : null;
 }
 
-export function botsFromSettings(settings: Record<string, unknown> | null): Bot[] {
+export function botsFromSettings(settings: SettingsView | null): Bot[] {
   const fallback = defaultBots();
   const raw = settings?.colleagues;
-  if (!Array.isArray(raw) || raw.length === 0) return fallback;
-  return (raw as Record<string, unknown>[]).map((row, index) => {
-    const palette = extraBotPalette[index % extraBotPalette.length];
-    const base = fallback[0];
+  if (!raw || raw.length === 0) return fallback;
+  const used: MascotId[] = [];
+  return raw.map((row, index) => {
+    const requested = row.mascot && isMascotId(row.mascot) ? row.mascot : undefined;
+    const mascot = requested && !used.includes(requested) ? requested : index === 0 ? "celeste" : nextMascot(used);
+    used.push(mascot);
     return {
       id: String(row.id || (index === 0 ? "a" : `bot-${index}`)),
       name: String(row.name || (index === 0 ? "Celeste" : `Бот ${index + 1}`)).slice(0, 24),
-      role: String(row.role || base.role).slice(0, 40),
-      accent: index === 0 ? base.accent : palette.accent,
-      icon: index === 0 ? base.icon : palette.icon,
+      role: String(row.role || fallback[0].role).slice(0, 40),
+      accent: mascotAccent[mascot],
+      mascot,
       pinned: true,
     };
   });
@@ -31,7 +83,7 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     id: bot.id,
     name: bot.name,
     role: bot.role,
-    accent: bot.id === "a" ? 4282220287 : 4294922147,
+    mascot: bot.mascot,
     notifications: true,
   }));
   const { data: userData } = await supabase.auth.getUser();
@@ -39,10 +91,10 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
   await supabase.from("settings").update({ colleagues, ...extra }).eq("user_id", userData.user.id);
 }
 
-export async function listChats() {
+export async function listChats(): Promise<ChatRow[]> {
   const supabase = createClient();
   const { data } = await supabase.from("web_chats").select("*").order("updated_at", { ascending: false });
-  return (data ?? []) as ChatRow[];
+  return z.array(chatSchema).parse(data ?? []);
 }
 
 export async function createChat(botId: BotId, title: string) {
@@ -53,7 +105,7 @@ export async function createChat(botId: BotId, title: string) {
     .select("*")
     .single();
   if (error) throw error;
-  return data as ChatRow;
+  return chatSchema.parse(data);
 }
 
 export async function updateChat(id: string, patch: Partial<Pick<ChatRow, "title" | "pinned">>) {
@@ -66,14 +118,14 @@ export async function deleteChat(id: string) {
   await supabase.from("web_chats").delete().eq("id", id);
 }
 
-export async function listMessages(chatId: string) {
+export async function listMessages(chatId: string): Promise<MessageRow[]> {
   const supabase = createClient();
   const { data } = await supabase
     .from("web_messages")
     .select("*")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: true });
-  return (data ?? []) as MessageRow[];
+  return z.array(messageSchema).parse(data ?? []);
 }
 
 export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
@@ -81,7 +133,7 @@ export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
   const { data, error } = await supabase.from("web_messages").insert(row).select("*").single();
   if (error) throw error;
   await supabase.from("web_chats").update({ updated_at: new Date().toISOString() }).eq("id", row.chat_id);
-  return data as MessageRow;
+  return messageSchema.parse(data);
 }
 
 export async function updateMessage(id: string, content: string) {
@@ -102,9 +154,15 @@ export async function askCloud(body: Record<string, unknown>, signal?: AbortSign
     body: JSON.stringify(body),
     signal,
   });
-  const json = await response.json().catch(() => ({}));
+  const json: unknown = await response.json().catch(() => null);
   return { status: response.status, json };
 }
+
+const streamEventSchema = z.object({
+  delta: z.string().optional(),
+  text: z.string().optional(),
+  done: z.boolean().optional(),
+});
 
 export async function askCloudStream(
   body: Record<string, unknown>,
@@ -119,7 +177,7 @@ export async function askCloudStream(
   });
   const type = response.headers.get("content-type") ?? "";
   if (!type.includes("text/event-stream") || !response.body) {
-    const json = await response.json().catch(() => ({}));
+    const json: unknown = await response.json().catch(() => null);
     return { status: response.status, json, text: "" };
   }
   const reader = response.body.getReader();
@@ -136,12 +194,14 @@ export async function askCloudStream(
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
       try {
-        const event = JSON.parse(line.slice(5).trim());
-        if (typeof event.delta === "string") {
-          text += event.delta;
+        const parsed: unknown = JSON.parse(line.slice(5).trim());
+        const event = streamEventSchema.safeParse(parsed);
+        if (!event.success) continue;
+        if (event.data.delta) {
+          text += event.data.delta;
           onDelta(text);
         }
-        if (typeof event.text === "string" && event.done) text = event.text || text;
+        if (event.data.text && event.data.done) text = event.data.text || text;
       } catch {
         // Ignore malformed proxy chunks.
       }
@@ -156,5 +216,8 @@ export async function askVoice() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ language: "ru" }),
   });
-  return { status: response.status, json: await response.json().catch(() => ({})) };
+  const json: unknown = await response.json().catch(() => null);
+  return { status: response.status, json };
 }
+
+export { mascotIds };

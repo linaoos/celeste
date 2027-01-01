@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy, Pencil, RefreshCw, Play } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -24,6 +25,7 @@ export function MessageView({
   onImage?: (src: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const reduce = useReducedMotion();
   const image = typeof item.payload?.image === "string" ? item.payload.image : "";
   const fileName = typeof item.payload?.name === "string" ? item.payload.name : "";
 
@@ -35,7 +37,11 @@ export function MessageView({
 
   if (item.role === "user") {
     return (
-      <div className="flex flex-col items-end gap-1">
+      <motion.div
+        initial={reduce ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="flex flex-col items-end gap-1"
+      >
         <div className="max-w-[80%] rounded-[20px] bg-raised px-4 py-2.5">
           {image && (
             <button type="button" onClick={() => onImage?.(image)} className="mb-2 block overflow-hidden rounded-xl">
@@ -51,7 +57,7 @@ export function MessageView({
             <Pencil size={12} /> {t(lang, "edit")}
           </button>
         )}
-      </div>
+      </motion.div>
     );
   }
 
@@ -66,7 +72,12 @@ export function MessageView({
   const artifact = extractArtifact(item.content);
 
   return (
-    <div className="max-w-[92%] space-y-2" data-testid="assistant-message">
+    <motion.div
+      initial={reduce ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="max-w-[92%] space-y-2"
+      data-testid="assistant-message"
+    >
       {image && (
         <button type="button" onClick={() => onImage?.(image)} className="block overflow-hidden rounded-2xl">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -106,7 +117,7 @@ export function MessageView({
           </button>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 }
 

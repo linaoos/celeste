@@ -1,11 +1,14 @@
 export type BotId = string;
 
+export const mascotIds = ["celeste", "mira", "nova", "sol", "luna", "vega"] as const;
+export type MascotId = (typeof mascotIds)[number];
+
 export type Bot = {
   id: BotId;
   name: string;
   role: string;
   accent: string;
-  icon: "sparkles" | "star" | "moon" | "heart" | "zap" | "leaf";
+  mascot: MascotId;
   pinned: boolean;
 };
 
@@ -33,14 +36,23 @@ export type Question = {
   allowOther: boolean;
 };
 
-export const defaultBots = (): Bot[] => [
-  { id: "a", name: "Celeste", role: "Помощник", accent: "#3aa0ff", icon: "sparkles", pinned: true },
-];
+export const mascotAccent: Record<MascotId, string> = {
+  celeste: "#7ec8ff",
+  mira: "#5ee0c0",
+  nova: "#ffd84a",
+  sol: "#ff7a6e",
+  luna: "#c9a6ff",
+  vega: "#ff9a3c",
+};
 
-export const extraBotPalette: Array<Pick<Bot, "accent" | "icon">> = [
-  { accent: "#ff4fa3", icon: "heart" },
-  { accent: "#30d158", icon: "leaf" },
-  { accent: "#ffd60a", icon: "star" },
-  { accent: "#bf5af2", icon: "moon" },
-  { accent: "#ff9f0a", icon: "zap" },
+export function isMascotId(value: string): value is MascotId {
+  return (mascotIds as readonly string[]).includes(value);
+}
+
+export function nextMascot(used: MascotId[]): MascotId {
+  return mascotIds.find((id) => !used.includes(id)) ?? mascotIds[used.length % mascotIds.length];
+}
+
+export const defaultBots = (): Bot[] => [
+  { id: "a", name: "Celeste", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
 ];

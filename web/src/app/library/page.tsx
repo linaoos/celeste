@@ -21,7 +21,7 @@ export default function LibraryPage() {
   }, []);
 
   return (
-    <main className="min-h-dvh bg-ink px-4 py-5">
+    <main className="h-dvh overflow-auto bg-ink px-4 py-5 pb-[max(20px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))]">
       <div className="mb-5 flex items-center gap-3">
         <Link href="/chat" className="grid h-10 w-10 place-items-center rounded-full bg-panel">
           ‹

@@ -1,6 +1,7 @@
 "use client";
 
 import { AudioLines, Camera, File, Image as ImageIcon, Mic, Plus, Square } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRef, useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,7 @@ export function Composer({
 }) {
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState(false);
+  const reduce = useReducedMotion();
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const mediaRef = useRef<HTMLInputElement>(null);
@@ -44,17 +46,24 @@ export function Composer({
   }
 
   return (
-    <div className="relative mx-auto w-full max-w-3xl px-3 pb-3 pt-2">
+    <div className="relative mx-auto w-full max-w-3xl px-3 pb-[max(12px,var(--safe-bottom))] pt-2">
       {pendingFile && (
         <div className="mb-2 rounded-2xl bg-panel px-3 py-2 text-[13px] text-mute">{pendingFile.name}</div>
       )}
-      {sheet && (
-        <div className="absolute bottom-[76px] left-3 z-20 w-[240px] overflow-hidden rounded-2xl bg-[#2a2a2c] shadow-xl">
-          <SheetRow color="#30d158" icon={<ImageIcon size={16} />} label={t(lang, "photoVideo")} onClick={() => mediaRef.current?.click()} />
-          <SheetRow color="#8e8e93" icon={<Camera size={16} />} label={t(lang, "takePhoto")} onClick={() => cameraRef.current?.click()} />
-          <SheetRow color="#0a84ff" icon={<File size={16} />} label={t(lang, "chooseFile")} onClick={() => fileRef.current?.click()} />
-        </div>
-      )}
+      <AnimatePresence>
+        {sheet && (
+          <motion.div
+            initial={reduce ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduce ? undefined : { opacity: 0, y: 8 }}
+            className="absolute bottom-[76px] left-3 z-20 w-[240px] overflow-hidden rounded-2xl bg-[#2a2a2c] shadow-[var(--shadow-sheet)]"
+          >
+            <SheetRow color="#30d158" icon={<ImageIcon size={16} />} label={t(lang, "photoVideo")} onClick={() => mediaRef.current?.click()} />
+            <SheetRow color="#8e8e93" icon={<Camera size={16} />} label={t(lang, "takePhoto")} onClick={() => cameraRef.current?.click()} />
+            <SheetRow color="#0a84ff" icon={<File size={16} />} label={t(lang, "chooseFile")} onClick={() => fileRef.current?.click()} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <div className="flex items-center gap-2 rounded-full bg-panel px-2 py-1.5">
         <button
           type="button"
@@ -82,9 +91,9 @@ export function Composer({
         <button
           type="button"
           onClick={busy ? onStop : text.trim() ? submit : onVoice}
-          className="grid h-10 w-10 place-items-center rounded-full text-white"
+          className="grid h-10 w-10 place-items-center rounded-full text-black"
           style={{ background: accent }}
-          aria-label={busy ? t(lang, "stop") : t(lang, "send")}
+          aria-label={busy ? t(lang, "stop") : text.trim() ? t(lang, "send") : "voice"}
         >
           {busy ? <Square size={14} fill="currentColor" /> : text.trim() ? "↑" : <AudioLines size={18} />}
         </button>
