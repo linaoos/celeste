@@ -35,8 +35,9 @@ supabase functions deploy celeste-chat
 3. Выполните `npm install`, затем `npm run dev`. Сборка: `npm run build`, проверка: `npm run lint` и `npm run typecheck`.
 4. Откройте `http://localhost:3000`. Экран приветствия, вход и регистрация доступны без сессии. После входа откроется чат. Если `settings.onboarded` ложно, сначала покажется карточка с именем помощника.
 5. Для просмотра вёрстки без входа откройте `/preview`, `/preview/welcome`, `/preview/sign-in`, `/preview/sign-up`, `/preview/onboarding`.
-6. Вход в веб: email, затем одноразовый код из письма или ссылка. Пароль оставлен запасным способом. В шаблонах писем Supabase Magic Link и Confirm signup должен быть `{{ .Token }}`, иначе в письме будет только ссылка.
+6. Вход в веб только по email и паролю. Регистрация идёт через `celeste-signup`: функция создаёт уже подтверждённого пользователя, письма не отправляются. После регистрации клиент сразу входит паролем.
 7. Любой вошедший пользователь может вызывать облачный чат. Потоковый ответ идёт через `celeste-web`.
+8. Для Vercel укажите Root Directory `web`. Нужны только публичные переменные `NEXT_PUBLIC_SUPABASE_URL` и `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Сервисный ключ в Vercel не нужен.
 
 ## Собрать и запустить
 
