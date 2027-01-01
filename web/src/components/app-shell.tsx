@@ -57,6 +57,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const bot = bots.find((item) => item.id === activeBot) ?? bots[0];
   const scroller = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const partialRef = useRef("");
   const speechRef = useRef<BrowserSpeech | null>(null);
   const recordAbort = useRef<AbortController | null>(null);
   const voiceRef = useRef<VoiceSession | null>(null);
@@ -108,7 +109,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     if (current) {
       setActiveChat(current.id);
       setActiveBot(current.bot_id);
-      setMessages(await listMessages(current.id));
+      const loaded = await listMessages(current.id);
+      const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
+      setMessages(await ensureGreeting(current.id, currentBot?.name ?? "Celeste", loaded, settings?.language === "en" ? "en" : "ru"));
     } else {
       const first = nextBots[0];
       const chat = await createChat(first?.id ?? "a", t(settings?.language === "en" ? "en" : "ru", "newChat"));
@@ -166,7 +169,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     const existing = chats.find((chat) => chat.bot_id === id);
     if (existing) {
       setActiveChat(existing.id);
-      setMessages(await listMessages(existing.id));
+      const loaded = await listMessages(existing.id);
+      setMessages(await ensureGreeting(existing.id, current.name, loaded, lang));
     } else {
       await newChat(id, list);
     }
@@ -200,8 +204,10 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     if (busy) return;
     const attached = file ?? pendingFile ?? undefined;
     setPendingFile(null);
+    if (!text.trim() && !attached) return;
     setBusy(true);
     setQuestion(null);
+    partialRef.current = "";
     setVoiceNote({ kind: "idle" });
     setStatus("");
     abortRef.current = new AbortController();
@@ -228,10 +234,19 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       let chatId = activeChat;
       const title = chatTitleFrom(text, t(lang, "newChat"));
       if (!chatId) {
-        const chat = await createChat(activeBot, title);
+        const chat = await createChat(activeBot, t(lang, "newChat"));
         chatId = chat.id;
         setActiveChat(chatId);
-      } else {
+        const hello = await addMessage({
+          chat_id: chatId,
+          role: "assistant",
+          kind: "text",
+          content: t(lang, "greet", { name: bot.name }),
+          payload: {},
+        });
+        setMessages((prev) => (prev.length ? prev : [hello]));
+      }
+      if (chatId) {
         const chat = chats.find((item) => item.id === chatId);
         const generic = !chat || chat.title === bot.name || chat.title === t(lang, "newChat") || chat.title === "";
         const hasUser = messages.some((item) => item.role === "user");
@@ -266,7 +281,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       setChats(await listChats());
     } catch (error) {
       const aborted = error instanceof DOMException && error.name === "AbortError";
-      if (!aborted) {
+      if (aborted && activeChat) {
+        const partial = partialRef.current.trim();
+        setMessages((prev) => prev.filter((item) => item.kind !== "stream"));
+        if (partial) await push(activeChat, "assistant", partial);
+        else await push(activeChat, "system", t(lang, "stopped"));
+      } else if (!aborted) {
         setMessages((prev) => [...prev, msg(crypto.randomUUID(), activeChat ?? "x", "system", "text", t(lang, "chatError"))]);
       }
     } finally {
@@ -290,6 +310,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       image,
       protocol: 2,
     }, signal, (partial) => {
+      partialRef.current = partial;
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role === "assistant" && last.kind === "stream") {
@@ -321,8 +342,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       const options = streamed.question.options.includes(t(lang, "other"))
         ? streamed.question.options
         : [...streamed.question.options, t(lang, "other")];
+      await push(chatId, "assistant", streamed.question.title);
+      setBusy(false);
       setQuestion({ title: streamed.question.title, options, allowOther: true });
-      if (streamed.text.trim()) await push(chatId, "assistant", streamed.text.trim());
       return;
     }
     if (streamed.status < 400 && streamed.text.trim()) {
@@ -343,6 +365,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setBots(updated);
     setSheet(null);
     if (!preview) await saveBots(updated);
+    const greeting = messages.find((item) => item.role === "assistant" && /^Привет! Я |^Hi! I'm /.test(item.content));
+    if (greeting && activeChat) {
+      const content = t(lang, "greet", { name: next.name });
+      setMessages((prev) => prev.map((item) => (item.id === greeting.id ? { ...item, content } : item)));
+      if (!preview) await updateMessage(greeting.id, content);
+    }
   }
 
   async function addBot(next: { name: string; mascot: MascotId }) {
@@ -464,6 +492,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         window.clearTimeout(listenTimer.current);
         const code = event?.error ?? "";
         if (code === "not-allowed" || code === "service-not-allowed") setVoiceNote({ kind: "denied" });
+        else if (code === "aborted") setVoiceNote({ kind: "idle" });
+        else if (code === "no-speech") setVoiceNote({ kind: "timeout" });
         else setVoiceNote({ kind: "failed" });
       };
       rec.onend = () => {
@@ -619,7 +649,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           </button>
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
-        <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4">
+        <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
           {visible.map((item) => (
             <MessageView
               key={item.id}
@@ -728,6 +758,23 @@ function clientStamp(lang: "ru" | "en") {
   return cachedStamp;
 }
 
+async function ensureGreeting(
+  chatId: string,
+  name: string,
+  rows: MessageRow[],
+  lang: "ru" | "en",
+) {
+  if (rows.some((row) => row.role === "assistant" && row.content.trim())) return rows;
+  const hello = await addMessage({
+    chat_id: chatId,
+    role: "assistant",
+    kind: "text",
+    content: t(lang, "greet", { name }),
+    payload: {},
+  });
+  return [hello, ...rows];
+}
+
 function voiceNoteText(note: VoiceNote, lang: "ru" | "en") {
   switch (note.kind) {
     case "idle":
@@ -743,7 +790,7 @@ function voiceNoteText(note: VoiceNote, lang: "ru" | "en") {
     case "empty":
       return t(lang, "micEmpty");
     case "failed":
-      return t(lang, "voiceFail");
+      return t(lang, "dictationFail");
     default: {
       const exhaustive: never = note;
       return exhaustive;

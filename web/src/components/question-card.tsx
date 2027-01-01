@@ -65,7 +65,7 @@ export function QuestionCard({
             <span className="grid h-7 w-7 place-items-center rounded-lg bg-raised text-[12px] font-semibold text-mute">
               {String.fromCharCode(65 + index)}
             </span>
-            <span className={isOther(option) ? "text-[16px] text-mute" : "text-[16px]"}>{option}</span>
+            <span className="text-[16px] text-text">{option}</span>
           </motion.button>
         ))}
       </div>

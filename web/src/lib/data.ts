@@ -144,7 +144,18 @@ export async function listMessages(chatId: string): Promise<MessageRow[]> {
     .select("*")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: true });
-  return await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+  const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+  const emptyIds = rows.filter((row) => row.role === "assistant" && !row.content.trim() && typeof row.payload.image !== "string").map((row) => row.id);
+  if (emptyIds.length) await deleteMessages(emptyIds);
+  return rows.filter((row) => !emptyIds.includes(row.id));
+}
+
+export async function searchMessageChatIds(query: string): Promise<string[]> {
+  const needle = query.trim();
+  if (!needle) return [];
+  const supabase = createClient();
+  const { data } = await supabase.from("web_messages").select("chat_id").ilike("content", `%${needle}%`).limit(80);
+  return [...new Set((data ?? []).map((row: { chat_id: string }) => row.chat_id))];
 }
 
 export async function listLibraryMessages(): Promise<MessageRow[]> {

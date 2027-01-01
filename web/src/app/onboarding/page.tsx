@@ -106,6 +106,7 @@ export default function OnboardingPage() {
       )}
       <div className="mt-auto">
         <Composer
+          key={step}
           lang={lang}
           placeholder={t(lang, "composer")}
           accent={bot.accent}

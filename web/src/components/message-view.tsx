@@ -78,6 +78,7 @@ export function MessageView({
           {editing ? (
             <form
               className="flex flex-col gap-2"
+              ref={(node) => node?.scrollIntoView({ block: "center" })}
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = draft.trim();
@@ -136,10 +137,10 @@ export function MessageView({
       {image && (
         <button type="button" onClick={() => onImage?.(image)} className="block overflow-hidden rounded-2xl" data-testid="generated-image">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={image} alt={item.content} className="max-h-72 w-full object-cover" />
+          <img src={image} alt="" className="max-h-72 w-full object-cover" />
         </button>
       )}
-      {item.content.trim() && (
+      {item.kind !== "image" && item.content.trim() && (
         <div className="chat-md max-w-none text-[17px] leading-7">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}

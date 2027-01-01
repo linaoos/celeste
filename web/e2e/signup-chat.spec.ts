@@ -29,13 +29,14 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   await page.waitForURL(/\/chat/);
   await expect(page.getByTestId("bot-name")).toHaveText("Ари");
   await expect(page.getByText("Слушаю")).toHaveCount(0);
-  await expect(page.getByPlaceholder("Сообщение для Ари")).toBeVisible();
+  await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
+  await expect(page.getByText("Привет! Я Ари")).toBeVisible();
   await expect(page.getByTestId("chat-stamp")).not.toHaveText("");
 
   await page.goto("/onboarding");
   await page.waitForURL(/\/chat/);
 
-  const composer = page.getByPlaceholder("Сообщение для Ари");
+  const composer = page.getByPlaceholder("Напишите сообщение…");
   await composer.fill("Ответь одним коротким словом: привет");
   await page.getByLabel("Отправить").click();
 
@@ -47,22 +48,36 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
 
   await page.getByLabel("Меню").click();
   await expect(page.getByRole("dialog").getByText("Ответь одним коротким словом")).toBeVisible();
-  await page.getByRole("button", { name: "Добавить бота" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Ари" }).click();
+  await page.getByRole("button", { name: "more" }).click();
+  await page.locator('input[maxlength="24"]').fill("Вега");
+  await page.locator("button").filter({ hasText: /^Сохранить$/ }).click();
+  await expect(page.getByTestId("bot-name")).toHaveText("Вега");
+  await page.getByRole("button", { name: "more" }).click();
+  await page.locator('input[maxlength="24"]').fill("Нова");
   await page.locator("button").filter({ hasText: /^Сохранить$/ }).click();
   await expect(page.getByText("Привет! Я Нова")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Привет! Я Вега")).toHaveCount(0);
+
+  await page.getByLabel("Меню").click();
+  await page.getByRole("button", { name: "Добавить бота" }).click();
+  await page.locator('input[maxlength="24"]').fill("Мира");
+  await page.locator("button").filter({ hasText: /^Сохранить$/ }).click();
+  await expect(page.getByText("Привет! Я Мира")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Я Celeste")).toHaveCount(0);
-  await expect(page.getByPlaceholder("Сообщение для Нова")).toBeVisible();
+  await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
 
   const hydration = errors.filter((text) => /418|hydrat/i.test(text));
   expect(hydration, hydration.join("\n")).toEqual([]);
 });
 
 test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await signUp(page);
   await page.getByRole("button", { name: "Пропустить" }).click();
   await page.waitForURL(/\/chat/);
-  await expect(page.getByPlaceholder("Сообщение для Celeste")).toBeVisible();
+  await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
+  await expect(page.getByText("Привет! Я Celeste")).toBeVisible();
 
   await page.getByTestId("file-input").setInputFiles({
     name: "notes.txt",
@@ -70,27 +85,32 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
     buffer: Buffer.from("Секретный код из файла: ORBIT-42"),
   });
   await expect(page.getByTestId("pending-file")).toContainText("notes.txt");
-  await page.getByPlaceholder("Сообщение для Celeste").fill("Какой код написан в файле? Ответь только кодом.");
+  await page.getByPlaceholder("Напишите сообщение…").fill("Какой код написан в файле? Ответь только кодом.");
   await page.getByLabel("Отправить").click();
   await expect(page.getByTestId("assistant-message").last()).toContainText("ORBIT-42", { timeout: 60_000 });
 
-  await page.getByPlaceholder("Сообщение для Celeste").fill("Нарисуй картинку: милый котёнок-космонавт");
+  await page.getByPlaceholder("Напишите сообщение…").fill("Нарисуй картинку: милый котёнок-космонавт");
   await page.getByLabel("Отправить").click();
   await expect(page.getByTestId("generated-image")).toBeVisible({ timeout: 90_000 });
   await page.getByTestId("generated-image").click();
   await expect(page.getByRole("link", { name: "Скачать" })).toBeVisible();
   await page.locator(".fixed.inset-0").getByRole("button", { name: "×" }).click();
 
-  await page.getByPlaceholder("Сообщение для Celeste").fill("Спроси меня, какой чай я люблю, и предложи варианты карточкой.");
+  await page.getByPlaceholder("Напишите сообщение…").fill("Спроси меня, какой чай я люблю, и предложи варианты карточкой.");
   await page.getByLabel("Отправить").click();
   await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 60_000 });
-  await page.getByRole("button", { name: "Другое" }).click();
-  await expect(page.getByPlaceholder("Свой ответ")).toBeVisible();
+  const choice = page.getByTestId("question-card").locator("button").filter({ hasNotText: "×" }).first();
+  const choiceText = (await choice.locator("span").last().innerText()).trim();
+  await choice.click();
+  await expect(page.locator("section").getByText(choiceText, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("assistant-message").last()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("question-card")).toHaveCount(0, { timeout: 60_000 });
 
   await page.getByRole("button", { name: "mic" }).click();
   const stop = page.getByRole("button", { name: "Остановить запись" });
   if (await stop.count()) await stop.click();
   await expect(page.getByText("Слушаю")).toHaveCount(0, { timeout: 16_000 });
+  await expect(page.getByText("Не удалось открыть голосовой режим")).toHaveCount(0);
 
   await page.getByTestId("edit-message").last().click();
   await expect(page.getByTestId("edit-input")).toBeVisible();
@@ -101,4 +121,19 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await expect(page.getByRole("dialog").getByText("Удалить этот чат?")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Отмена" }).click();
   await expect(page.getByText("Удалить этот чат?")).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Закрыть" }).click();
+
+  await page.getByPlaceholder("Напишите сообщение…").fill("Сделай простую HTML-анимацию: прыгающий мячик");
+  await page.getByLabel("Отправить").click();
+  await expect(page.getByRole("button", { name: "Превью" })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("не могу создавать или возвращать HTML")).toHaveCount(0);
+
+  await page.getByPlaceholder("Напишите сообщение…").fill("Напиши очень длинный рассказ на 400 слов про море.");
+  await page.getByLabel("Отправить").click();
+  await expect(page.getByLabel("Стоп")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await page.getByLabel("Стоп").click();
+  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last())).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last())).toBeVisible({ timeout: 15_000 });
 });

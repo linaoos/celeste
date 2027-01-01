@@ -36,6 +36,15 @@ export type Question = {
   allowOther: boolean;
 };
 
+export const mascotLabel: Record<MascotId, string> = {
+  celeste: "Селеста",
+  mira: "Мира",
+  nova: "Нова",
+  sol: "Соль",
+  luna: "Луна",
+  vega: "Вега",
+};
+
 export const mascotAccent: Record<MascotId, string> = {
   celeste: "#7ec8ff",
   mira: "#5ee0c0",

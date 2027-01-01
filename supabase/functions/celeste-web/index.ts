@@ -7,7 +7,7 @@ const tools = [
     type: "function",
     name: "generate_image",
     description:
-      "Generate one real image when the user asks to draw, paint, illustrate, or create a picture. Never answer a drawing request with HTML, CSS, SVG, or ASCII art.",
+      "Generate one real image when the user asks to draw, paint, illustrate, or create a picture. Do not use this tool for HTML animations or code.",
     parameters: {
       type: "object",
       properties: {
@@ -21,7 +21,7 @@ const tools = [
     type: "function",
     name: "ask_question",
     description:
-      "Ask the user a multiple-choice question. Use this instead of printing A) B) C) options as plain text. Always include a short Other choice.",
+      "Ask the user a multiple-choice question only when you still need a choice. If the latest user message already answers the previous question, do not call this tool. Use this instead of printing A) B) C) options as plain text. Always include a short Other choice.",
     parameters: {
       type: "object",
       properties: {
@@ -172,8 +172,10 @@ Deno.serve(async (req) => {
           ". Отвечай целиком на языке пользователя: " + lang +
           ". Не смешивай языки и не оставляй отдельные слова на другом языке. " +
           "Пиши обычным текстом или Markdown. " +
-          "Если пользователь просит нарисовать, написать картинку или сгенерировать изображение, вызови generate_image. Не рисуй HTML, CSS, SVG или ASCII. " +
+          "Если пользователь просит нарисовать картинку или сгенерировать изображение, вызови generate_image. Для картинки не используй HTML, CSS, SVG или ASCII. " +
+          "Если пользователь просит HTML-анимацию, HTML-пример или код страницы, верни один блок ```html с полной рабочей страницей. Не отказывайся от HTML, когда просят анимацию или пример. " +
           "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
+          "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
           "Если во вложении есть текст файла, опирайся на этот текст. " +
           "Не вызывай инструменты телефона.",
         input: payloadInput,

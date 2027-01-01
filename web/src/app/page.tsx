@@ -20,7 +20,11 @@ export default function WelcomePage() {
         >
           {t(lang, "welcomeCta")}
         </Link>
-        <p className="mt-4 text-[12px] leading-5 text-mute">{t(lang, "welcomeTerms")}</p>
+        <p className="mx-auto mt-4 max-w-[340px] text-[12px] leading-5 text-mute">
+          Продолжая, вы соглашаетесь с условиями
+          <br />
+          использования Ybot и политикой конфиденциальности.
+        </p>
       </div>
     </main>
   );

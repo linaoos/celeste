@@ -8,6 +8,7 @@ import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
 import { YbotLogo } from "./logo";
 import { t } from "@/lib/i18n";
+import { searchMessageChatIds } from "@/lib/data";
 import { useApp } from "@/lib/store";
 import { createClient } from "@/lib/supabase/client";
 
@@ -37,13 +38,23 @@ export function Sidebar({
   const [confirm, setConfirm] = useState<{ kind: "chat" | "bot"; id: string } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [messageHits, setMessageHits] = useState<string[]>([]);
   const pinned = bots.filter((bot) => bot.pinned);
   const unpinned = bots.filter((bot) => !bot.pinned);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return chats;
-    return chats.filter((chat) => chat.title.toLowerCase().includes(q));
-  }, [chats, query]);
+    return chats.filter((chat) => chat.title.toLowerCase().includes(q) || messageHits.includes(chat.id));
+  }, [chats, query, messageHits]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || preview) return;
+    const timer = window.setTimeout(() => {
+      void searchMessageChatIds(q).then(setMessageHits);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query, preview]);
   const prefix = preview ? "/preview" : "";
 
   useEffect(() => {
@@ -142,7 +153,16 @@ export function Sidebar({
                   setRenaming(null);
                 }}
               >
-                <input value={draft} onChange={(event) => setDraft(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" autoFocus />
+                <input
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onFocus={(event) => {
+                    event.currentTarget.setSelectionRange(0, 0);
+                    event.currentTarget.scrollLeft = 0;
+                  }}
+                  className="min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+                  autoFocus
+                />
               </form>
             ) : (
               <button

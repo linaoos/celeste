@@ -15,7 +15,12 @@ export default function LibraryPage() {
   }, []);
 
   const images = rows.filter((row) => row.kind === "image" || typeof row.payload.image === "string");
-  const files = rows.filter((row) => row.kind === "file");
+  const files = rows.filter((row) => {
+    if (typeof row.payload.image === "string") return false;
+    const name = typeof row.payload.name === "string" ? row.payload.name.toLowerCase() : "";
+    const mime = typeof row.payload.mime === "string" ? row.payload.mime : "";
+    return row.kind === "file" || mime === "application/pdf" || name.endsWith(".pdf");
+  });
   const saved = rows.filter((row) => row.payload.saved === true && row.kind !== "image" && row.kind !== "file");
 
   return (

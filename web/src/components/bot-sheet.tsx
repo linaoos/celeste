@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Mascot } from "./mascot";
 import { t, type Lang } from "@/lib/i18n";
-import { mascotAccent, mascotIds, type Bot, type MascotId } from "@/lib/types";
+import { mascotAccent, mascotIds, mascotLabel, type Bot, type MascotId } from "@/lib/types";
 
 export function BotSheet({
   lang,
@@ -46,7 +46,7 @@ export function BotSheet({
               style={{ background: mascot === id ? "rgba(255,255,255,0.08)" : "transparent" }}
             >
               <Mascot bot={{ mascot: id, name: id }} size={56} />
-              <span className="text-[12px] capitalize text-mute">{id}</span>
+              <span className="text-[12px] text-mute">{mascotLabel[id]}</span>
             </button>
           ))}
         </div>
