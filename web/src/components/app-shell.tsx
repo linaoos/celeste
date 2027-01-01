@@ -555,7 +555,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       return;
     }
-    await push(chatId, "system", t(lang, "chatError"));
+    await push(chatId, "system", streamed.error === "credits" || streamed.status === 403 ? t(lang, "creditsError") : t(lang, "chatError"));
   }
 
   async function push(chatId: string, role: MessageRow["role"], content: string, kind = "text") {

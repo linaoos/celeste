@@ -305,7 +305,9 @@ export async function askCloudStream(
   });
   const type = response.headers.get("content-type") ?? "";
   if (!type.includes("text/event-stream") || !response.body) {
-    return { status: response.status, text: "" , error: "stream" };
+    const payload = await response.json().catch(() => null) as { error?: string; status?: number } | null;
+    const credits = payload?.error === "credits" || payload?.status === 403 || response.status === 403;
+    return { status: response.status, text: "", error: credits ? "credits" : "stream" };
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

@@ -99,10 +99,18 @@ Deno.serve(async (req) => {
         max_output_tokens: 800,
       }),
     });
-    const payload = await model.json();
-    const answer = typeof payload?.output_text === "string" && payload.output_text.trim()
-      ? payload.output_text.trim()
-      : "Не получилось получить ответ.";
+    const detail = await model.text();
+    let answer = "Не получилось получить ответ.";
+    if (!model.ok && (model.status === 403 || /credit|spending limit|permission-denied/i.test(detail))) {
+      answer = "Закончились кредиты xAI, пополните баланс…";
+    } else {
+      try {
+        const payload = JSON.parse(detail);
+        if (typeof payload?.output_text === "string" && payload.output_text.trim()) answer = payload.output_text.trim();
+      } catch {
+        // Keep the fallback reply when the model body is not JSON.
+      }
+    }
     await telegram(token, "sendMessage", { chat_id: chatId, text: answer.slice(0, 3500) });
 
     if (connection.bot_id) {

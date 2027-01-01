@@ -11,7 +11,41 @@ export type StudyLesson = {
 export type StudyPlan = {
   diagnostic: string;
   modules: Array<{ title: string; lessons: StudyLesson[] }>;
+  fallback?: boolean;
+  notice?: string;
 };
+
+export function parseModelJson(text: string): unknown {
+  const trimmed = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(trimmed.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+export function readModelPlan(value: unknown): StudyPlan | null {
+  if (!value || typeof value !== "object") return null;
+  const plan = value as StudyPlan;
+  if (typeof plan.diagnostic !== "string" || !Array.isArray(plan.modules) || plan.modules.length === 0) return null;
+  const modules = plan.modules.map((module, moduleIndex) => ({
+    title: typeof module?.title === "string" ? module.title : `Модуль ${moduleIndex + 1}`,
+    lessons: Array.isArray(module?.lessons) ? module.lessons.filter((lesson) => lesson && typeof lesson.title === "string").map((lesson, lessonIndex) => ({
+      id: typeof lesson.id === "string" ? lesson.id : `lesson-${moduleIndex + 1}-${lessonIndex + 1}`,
+      title: lesson.title,
+      date: typeof lesson.date === "string" ? lesson.date : new Date().toISOString().slice(0, 10),
+      minutes: typeof lesson.minutes === "number" ? lesson.minutes : 30,
+      summary: typeof lesson.summary === "string" ? lesson.summary : lesson.title,
+      sources: Array.isArray(lesson.sources) ? lesson.sources.filter((source) => source && typeof source.url === "string") : [],
+      quiz: Array.isArray(lesson.quiz) ? lesson.quiz.filter((item) => item && typeof item.question === "string" && Array.isArray(item.options)) : [],
+    })) : [],
+  })).filter((module) => module.lessons.length > 0);
+  if (!modules.length) return null;
+  return { diagnostic: plan.diagnostic, modules };
+}
 
 export const plannerPrompt =
   "Составь план назад от дедлайна. Сначала предпосылки, потом практика. Нагрузка каждого дня не больше минут пользователя. Не ставь больше уроков, чем помещается.";

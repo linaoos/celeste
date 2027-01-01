@@ -113,6 +113,7 @@ function localizeRunError(message: string) {
   if (message === "routine missing") return "Рутина не найдена.";
   if (message === "rejected") return "Отклонено.";
   if (message === "daily limit") return "Лимит запусков на сегодня исчерпан.";
+  if (message === "credits" || message.startsWith("model 403")) return "Закончились кредиты xAI, пополните баланс…";
   if (message.startsWith("model ")) return "Модель вернула ошибку.";
   if (message === "repeated tool call") return "Один и тот же вызов инструмента повторился больше двух раз.";
   return message;
@@ -487,7 +488,11 @@ async function runOne(runId: string, limits: Limits, grok: string) {
       }),
       signal: AbortSignal.timeout(60000),
     });
-    if (!response.ok) throw new Error("model " + response.status);
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      if (response.status === 403 || /credit|spending limit|permission-denied/i.test(detail)) throw new Error("credits");
+      throw new Error("model " + response.status);
+    }
     const payload = await response.json() as {
       output?: Array<{ type?: string; name?: string; arguments?: string; call_id?: string; content?: Array<{ type?: string; text?: string }> }>;
       output_text?: string;

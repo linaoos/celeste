@@ -184,8 +184,17 @@ async function runHandoff(userId: string, fromBot: string, toName: string, task:
         max_output_tokens: 800,
       }),
     });
-    const payload = await model.json();
-    if (model.ok && typeof payload?.output_text === "string" && payload.output_text.trim()) answer = payload.output_text.trim();
+    const detail = await model.text();
+    if (!model.ok && (model.status === 403 || /credit|spending limit|permission-denied/i.test(detail))) {
+      answer = "Закончились кредиты xAI, пополните баланс…";
+    } else {
+      try {
+        const payload = JSON.parse(detail);
+        if (model.ok && typeof payload?.output_text === "string" && payload.output_text.trim()) answer = payload.output_text.trim();
+      } catch {
+        // Keep the fallback answer when the model body is not JSON.
+      }
+    }
   }
   if (chatId) {
     await serviceRest("/rest/v1/web_messages", {
@@ -387,6 +396,41 @@ Deno.serve(async (req) => {
     const raw = await req.text();
     if (raw.length > 2_500_000) return reply({}, 413);
     const b = JSON.parse(raw);
+    if (typeof b.study === "string") {
+      const kind = b.study;
+      const topic = typeof b.topic === "string" ? b.topic.slice(0, 200) : "";
+      const level = typeof b.level === "string" ? b.level.slice(0, 40) : "";
+      const deadline = typeof b.deadline === "string" ? b.deadline.slice(0, 20) : "";
+      const minutes = typeof b.minutes === "number" ? b.minutes : 30;
+      const lesson = typeof b.lesson === "string" ? b.lesson.slice(0, 200) : "";
+      if (!topic) return reply({}, 400);
+      const instructions = kind === "materials"
+        ? "Найди 2-3 качественных источника по теме, проверь что страница относится к теме, и верни JSON {summary, sources:[{title,url}]}. Пиши по-русски."
+        : kind === "practice"
+          ? "Составь практику по уроку. Верни JSON {quiz:[{question, options, answer, explain}]}. answer — индекс верного варианта с нуля. Вопросы разной сложности, объяснение для ошибки. Пиши по-русски."
+          : "Составь учебный план назад от дедлайна. Сначала диагностика и предпосылки, потом практика. Нагрузка дня не больше minutes. Верни JSON {diagnostic, modules:[{title, lessons:[{id, title, date, minutes, summary, sources, quiz}]}]}. date в формате YYYY-MM-DD. Пиши по-русски.";
+      const model = await fetch("https://api.grok.com/v1/responses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+        body: JSON.stringify({
+          model: env("CELESTE_MODEL") || "grok-4.3",
+          store: false,
+          instructions,
+          input: `Тема: ${topic}. Уровень: ${level}. Дедлайн: ${deadline}. Минут в день: ${minutes}. Урок: ${lesson}.`,
+          tools: kind === "materials" ? [{ type: "web_search" }] : [],
+          max_output_tokens: 2200,
+        }),
+      });
+      const detail = await model.text();
+      if (!model.ok) {
+        const credits = model.status === 403 || /credit|spending limit|permission-denied/i.test(detail);
+        return reply({ error: credits ? "credits" : "upstream", status: model.status }, credits ? 403 : 502);
+      }
+      let payload: { output_text?: string; output?: unknown } = {};
+      try { payload = JSON.parse(detail); } catch { payload = {}; }
+      const text = typeof payload.output_text === "string" ? payload.output_text : "";
+      return reply({ text, sources: collectSources(payload, text) });
+    }
     if (b.handoff === true) {
       const fromBot = typeof b.bot_id === "string" ? b.bot_id.slice(0, 40) : "";
       const toName = typeof b.to_name === "string" ? b.to_name.slice(0, 40) : "";
@@ -473,7 +517,9 @@ Deno.serve(async (req) => {
 
     let upstream = await callModel(payloadInput);
     if (!upstream.ok || !upstream.body) {
-      return reply({ error: "upstream", status: upstream.status }, 502);
+      const detail = await upstream.text().catch(() => "");
+      const credits = upstream.status === 403 || /credit|spending limit|permission-denied/i.test(detail);
+      return reply({ error: credits ? "credits" : "upstream", status: upstream.status }, credits ? 403 : 502);
     }
 
     const encoder = new TextEncoder();
