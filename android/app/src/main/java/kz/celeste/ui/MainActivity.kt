@@ -38,6 +38,7 @@ import kz.celeste.data.*
 import kz.celeste.data.Hub.tr
 import kz.celeste.service.CelesteService
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -173,10 +174,10 @@ class MainActivity : ComponentActivity() {
                         history = Memory.recent().map { it to "" },
                         onToggleLanguage = {
                             val next = if (prefs.optString("language", "ru") == "en") "ru" else "en"
-                            Hub.prefs.value = prefs.put("language", next)
+                            Hub.prefs.value = JSONObject(prefs.toString()).put("language", next)
                         },
                         onSignOut = {
-                            sendService("OFF")
+                            if (running) sendService("OFF")
                             Cloud.logged.value = false
                             started = false
                         }
