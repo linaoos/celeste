@@ -37,6 +37,24 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    type: "function",
+    name: "create_routine",
+    description:
+      "Propose a scheduled routine when the user asks for a recurring task, digest, reminder, or automation. Do not claim it is already saved. Return a short name, the instruction to run later, a 5-field cron schedule, an IANA timezone, and a human schedule label in the user's language.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        instruction: { type: "string" },
+        schedule: { type: "string", description: "Five-field cron, for example 0 8 * * 1-5" },
+        timezone: { type: "string", description: "IANA timezone, for example Europe/Moscow" },
+        schedule_label: { type: "string", description: "Human schedule in the user's language" },
+      },
+      required: ["name", "instruction", "schedule", "timezone"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 function secretKey() {
@@ -146,6 +164,8 @@ Deno.serve(async (req) => {
     // main and the current preview only read text deltas. Structured image and
     // question events are opt-in so those clients do not fall back to a second request.
     const protocol2 = b.protocol === 2;
+    const routines = b.routines === true;
+    const timezone = typeof b.timezone === "string" && b.timezone.length < 64 ? b.timezone : "Europe/Moscow";
     const image = typeof b.image === "string" && b.image.length < 400000 ? b.image : "";
     const payloadInput = image
       ? [{
@@ -176,6 +196,7 @@ Deno.serve(async (req) => {
           "Если пользователь просит HTML-анимацию, HTML-пример или код страницы, верни один блок ```html с полной рабочей страницей. Не отказывайся от HTML, когда просят анимацию или пример. " +
           "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
           "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
+          "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
           "Если во вложении есть текст файла, опирайся на этот текст. " +
           "Не вызывай инструменты телефона.",
         input: payloadInput,
@@ -257,6 +278,25 @@ Deno.serve(async (req) => {
               const other = lang === "English" ? "Other" : "Другое";
               const listed = options.includes(other) ? options : [...options, other];
               const plain = [question.slice(0, 240), ...listed.map((option, index) => `${index + 1}. ${option}`)].join("\n");
+              send({ delta: plain });
+              text = plain;
+              return true;
+            }
+          }
+          if (callName === "create_routine") {
+            const name = typeof args.name === "string" ? args.name.trim().slice(0, 120) : "";
+            const instruction = typeof args.instruction === "string" ? args.instruction.trim().slice(0, 4000) : "";
+            const schedule = typeof args.schedule === "string" ? args.schedule.trim().slice(0, 200) : "";
+            const zone = typeof args.timezone === "string" && args.timezone.trim() ? args.timezone.trim().slice(0, 64) : timezone;
+            const label = typeof args.schedule_label === "string" ? args.schedule_label.trim().slice(0, 120) : schedule;
+            if (name && instruction && schedule) {
+              if (protocol2 && routines) {
+                send({ routine: { name, instruction, schedule, timezone: zone, scheduleLabel: label } });
+                return true;
+              }
+              const plain = lang === "English"
+                ? `Proposed routine "${name}": ${instruction}. Schedule: ${label} (${zone}).`
+                : `Предлагаю рутину «${name}»: ${instruction}. Расписание: ${label} (${zone}).`;
               send({ delta: plain });
               text = plain;
               return true;

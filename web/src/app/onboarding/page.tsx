@@ -97,7 +97,7 @@ export default function OnboardingPage() {
       </div>
       <div className="mt-4 flex flex-col items-center">
         <Mascot bot={bot} size={72} />
-        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]">{mascotLabel[bot.mascot]}</div>
+        <div className="mt-2 rounded-full bg-panel px-3 py-1 text-[13px]" data-testid="onboarding-chip">{step === 0 ? shownName : bot.name}</div>
       </div>
       <p className="mt-8 text-[22px] leading-8">
         {step === 0 ? t(lang, "firstGreet", { name: shownName }) : t(lang, "greet", { name: bot.name })}

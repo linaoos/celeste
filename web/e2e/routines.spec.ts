@@ -1,0 +1,78 @@
+import { expect, test, type Page } from "@playwright/test";
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+async function signUp(page: Page) {
+  const email = `ybot.routine.${Date.now()}.${Math.random().toString(16).slice(2)}@mailinator.com`;
+  await page.goto("/sign-up");
+  await page.locator('input[type="email"]').fill(email);
+  await page.locator('input[type="password"]').fill("YbotSmoke-2027!");
+  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await page.waitForURL(/\/onboarding/, { timeout: 20_000 });
+  await page.getByRole("button", { name: "Пропустить" }).click();
+  await page.waitForURL(/\/chat/);
+  await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible();
+}
+
+test("create a routine from chat, test it, pause it, and open history", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+
+  await signUp(page);
+  await page.getByPlaceholder("Напишите сообщение…").fill(
+    "Создай рутину: каждый будний день в 8 утра присылай сводку новостей про ИИ",
+  );
+  await page.getByLabel("Отправить").click();
+  await expect(page.getByTestId("routine-card")).toBeVisible({ timeout: 60_000 });
+  await page.getByTestId("save-routine").click();
+  await expect(page.getByText("Рутина сохранена.")).toBeVisible({ timeout: 15_000 });
+
+  await page.goto("/automations");
+  await expect(page.getByTestId("routine-usage")).toContainText("из 30");
+  await expect(page.getByTestId("routine-item")).toBeVisible();
+  await expect(page.getByTestId("routine-next")).toContainText("Следующий запуск");
+
+  await page.getByTestId("routine-test").click();
+  await expect(page.getByTestId("routine-usage")).not.toContainText("Запусков сегодня: 0", { timeout: 20_000 });
+  await page.getByTestId("routine-history").click();
+  await expect(page.getByTestId("routine-history-list")).toBeVisible();
+  await expect(page.getByTestId("routine-history-list")).toContainText(/Готово|Выполняется|В очереди|Ошибка|Ждёт подтверждения/, { timeout: 90_000 });
+
+  await page.getByTestId("routine-pause").click();
+  await expect(page.getByText("На паузе")).toBeVisible();
+
+  const hydration = errors.filter((text) => /418|hydrat/i.test(text));
+  expect(hydration, hydration.join("\n")).toEqual([]);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("a routine run past the daily limit is marked and shown", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+
+  await signUp(page);
+  await page.goto("/automations");
+  await page.getByTestId("routine-name").fill("Лимит");
+  await page.getByTestId("routine-instruction").fill("Ответь одним словом: готово");
+  await page.getByTestId("routine-save").click();
+  await expect(page.getByTestId("routine-item")).toBeVisible();
+  const usage = await page.getByTestId("routine-usage").innerText();
+  const max = Number(usage.match(/из (\d+)/)?.[1] ?? "30");
+  test.skip(max !== 1, "daily limit is not lowered for this run");
+
+  await page.getByTestId("routine-test").click();
+  await expect(page.getByTestId("routine-usage")).toContainText("1 из 1", { timeout: 20_000 });
+  await page.getByTestId("routine-history").click();
+  await expect(page.getByTestId("routine-history-list")).toContainText("Готово", { timeout: 90_000 });
+  await page.getByTestId("routine-test").click();
+  await expect(page.getByTestId("routine-history-list")).toContainText("Лимит", { timeout: 20_000 });
+  expect(errors, errors.join("\n")).toEqual([]);
+});

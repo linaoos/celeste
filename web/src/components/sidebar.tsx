@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Clock3, Folder, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
+import { BookOpen, Clock3, Folder, KeyRound, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
@@ -85,6 +85,7 @@ export function Sidebar({
       </label>
       <nav className="flex flex-col gap-1 text-[17px]">
         <SideLink href={`${prefix}/automations`} icon={<Clock3 size={18} />} label={t(lang, "automations")} />
+        {!preview && <SideLink href="/settings" icon={<KeyRound size={18} />} label={t(lang, "settings")} />}
         <SideLink href={`${prefix}/library`} icon={<BookOpen size={18} />} label={t(lang, "library")} />
         <SideLink href={`${prefix}/projects`} icon={<Folder size={18} />} label={t(lang, "projects")} />
         <button
@@ -168,9 +169,14 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => onPickChat(chat.id)}
-                className="min-w-0 flex-1 truncate px-2 py-2 text-left text-[15px] text-white/90"
+                className="flex min-w-0 flex-1 items-center gap-2 truncate px-2 py-2 text-left text-[15px] text-white/90"
               >
-                {chat.title || t(lang, "newChat")}
+                <span className="truncate">{chat.title || t(lang, "newChat")}</span>
+                {(chat.unread_count ?? 0) > 0 && (
+                  <span className="grid h-5 min-w-5 place-items-center rounded-full bg-white px-1 text-[11px] font-semibold text-black" data-testid="unread-badge">
+                    {chat.unread_count}
+                  </span>
+                )}
               </button>
             )}
             <button

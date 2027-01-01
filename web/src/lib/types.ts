@@ -18,6 +18,7 @@ export type ChatRow = {
   title: string;
   pinned: boolean;
   updated_at: string;
+  unread_count?: number;
 };
 
 export type MessageRow = {

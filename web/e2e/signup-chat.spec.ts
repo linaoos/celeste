@@ -29,6 +29,7 @@ test("sign-up opens onboarding, chat stays clean, and a reply arrives", async ({
   await page.getByPlaceholder("Свой ответ").fill("Луна");
   await page.getByRole("button", { name: "Отправить" }).click();
   await expect(page.getByText("С чего начнём")).toBeVisible();
+  await expect(page.getByTestId("onboarding-chip")).toHaveText("Луна");
   await expect(page.getByPlaceholder("Свой ответ")).toHaveCount(0);
   await page.getByRole("button", { name: "‹" }).click();
   await page.getByRole("button", { name: "Другое" }).click();

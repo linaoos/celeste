@@ -9,7 +9,9 @@ import { BotSheet, botWithMascot } from "./bot-sheet";
 import { Composer } from "./composer";
 import { Mascot, type MascotMood } from "./mascot";
 import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
+import { ApprovalCard } from "./approval-card";
 import { QuestionCard } from "./question-card";
+import { RoutineCard } from "./routine-card";
 import { Sidebar } from "./sidebar";
 import {
   addMessage,
@@ -29,6 +31,7 @@ import {
   uploadUserFile,
 } from "@/lib/data";
 import { chatTitleFrom, readAttachmentText } from "@/lib/files";
+import { describeSchedule, markChatRead, resolveApproval, saveRoutine, userTimezone, type RoutineDraft } from "@/lib/routines";
 import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { mascotAccent, nextMascot, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
@@ -105,10 +108,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
     const rows = await listChats();
     setChats(rows);
-    const current = rows.find((row) => row.bot_id === (nextBots[0]?.id ?? "a")) ?? rows[0];
+    const requested = new URLSearchParams(window.location.search).get("chat");
+    const current = rows.find((row) => row.id === requested) ?? rows.find((row) => row.bot_id === (nextBots[0]?.id ?? "a")) ?? rows[0];
     if (current) {
       setActiveChat(current.id);
       setActiveBot(current.bot_id);
+      void markChatRead(current.id);
       const loaded = await listMessages(current.id);
       const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
       setMessages(await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru"));
@@ -309,6 +314,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       role: bot.role,
       image,
       protocol: 2,
+      routines: true,
+      timezone: userTimezone(),
     }, signal, (partial) => {
       partialRef.current = partial;
       setMessages((prev) => {
@@ -336,6 +343,24 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         payload: { image: url, url, path: streamed.image.path || "", mime: streamed.image.mime || "image/jpeg" },
       });
       setMessages((prev) => [...prev, row]);
+      return;
+    }
+    if (streamed.routine) {
+      const draft: RoutineDraft = {
+        name: streamed.routine.name,
+        instruction: streamed.routine.instruction,
+        schedule: streamed.routine.schedule,
+        timezone: userTimezone(),
+        scheduleLabel: streamed.routine.scheduleLabel || describeSchedule(streamed.routine.schedule, lang),
+      };
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "routine",
+        content: draft.name,
+        payload: { ...draft, saved: false },
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       return;
     }
     if (streamed.question) {
@@ -623,7 +648,11 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           setActiveChat(id);
           setActiveBot(chat.bot_id);
           setDrawer(false);
-          if (!preview) void listMessages(id).then(setMessages);
+          if (!preview) {
+            void markChatRead(id);
+            setChats(chats.map((item) => (item.id === id ? { ...item, unread_count: 0 } : item)));
+            void listMessages(id).then(setMessages);
+          }
         }}
         onTogglePin={(id) => void togglePin(id)}
         onDeleteBot={(id) => void removeBot(id)}
@@ -652,6 +681,36 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
           {visible.filter((item) => !(question && item.role === "assistant" && item.content === question.title)).map((item) => (
+            item.kind === "approval" ? (
+              <ApprovalCard
+                key={item.id}
+                lang={lang}
+                text={item.content}
+                onResolve={(approved) => {
+                  const runId = typeof item.payload.routine_run_id === "string" ? item.payload.routine_run_id : "";
+                  if (runId) void resolveApproval(runId, approved).then(() => listMessages(item.chat_id).then(setMessages));
+                }}
+              />
+            ) : item.kind === "routine" && item.payload.saved !== true ? (
+              <RoutineCard
+                key={item.id}
+                lang={lang}
+                draft={{
+                  name: String(item.payload.name || item.content),
+                  instruction: String(item.payload.instruction || ""),
+                  schedule: String(item.payload.schedule || ""),
+                  timezone: String(item.payload.timezone || userTimezone()),
+                  scheduleLabel: String(item.payload.scheduleLabel || ""),
+                }}
+                onDismiss={() => void updateMessage(item.id, item.content, { ...item.payload, saved: true })}
+                onSave={(draft) => {
+                  void saveRoutine(draft, activeBot).then(async () => {
+                    await updateMessage(item.id, t(lang, "routineSaved"), { ...item.payload, ...draft, saved: true });
+                    setMessages(await listMessages(item.chat_id));
+                  });
+                }}
+              />
+            ) : (
             <MessageView
               key={item.id}
               lang={lang}
@@ -665,6 +724,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
               onPreview={setArtifact}
               onImage={setLightbox}
             />
+            )
           ))}
           {busy && !streaming && (
             <div className="flex items-center gap-1.5 px-1" aria-label={status || t(lang, "thinking")}>

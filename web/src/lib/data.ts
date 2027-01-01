@@ -33,6 +33,7 @@ const chatSchema = z.object({
   title: z.string(),
   pinned: z.boolean(),
   updated_at: z.string(),
+  unread_count: z.number().optional(),
 });
 
 const messageSchema = z.object({
@@ -233,6 +234,13 @@ const streamEventSchema = z.object({
     title: z.string(),
     options: z.array(z.string()),
   }).optional(),
+  routine: z.object({
+    name: z.string(),
+    instruction: z.string(),
+    schedule: z.string(),
+    timezone: z.string(),
+    scheduleLabel: z.string().optional(),
+  }).optional(),
 });
 
 export type StreamResult = {
@@ -241,6 +249,7 @@ export type StreamResult = {
   error?: string;
   image?: z.infer<typeof streamEventSchema>["image"];
   question?: z.infer<typeof streamEventSchema>["question"];
+  routine?: z.infer<typeof streamEventSchema>["routine"];
 };
 
 export async function askCloudStream(
@@ -265,6 +274,7 @@ export async function askCloudStream(
   let text = "";
   let image: StreamResult["image"];
   let question: StreamResult["question"];
+  let routine: StreamResult["routine"];
   let error = "";
   while (true) {
     const { done, value } = await reader.read();
@@ -287,13 +297,14 @@ export async function askCloudStream(
         if (event.data.status) onStatus?.(event.data.status);
         if (event.data.image) image = event.data.image;
         if (event.data.question) question = event.data.question;
+        if (event.data.routine) routine = event.data.routine;
         if (event.data.error) error = event.data.error;
       } catch {
         // Ignore malformed proxy chunks.
       }
     }
   }
-  return { status: response.status, text, image, question, error: error || undefined };
+  return { status: response.status, text, image, question, routine, error: error || undefined };
 }
 
 export async function askVoice(language: "ru" | "en") {
