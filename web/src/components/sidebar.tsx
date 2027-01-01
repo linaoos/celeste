@@ -6,7 +6,6 @@ import { BookOpen, Clock3, Folder, KeyRound, Pin, PinOff, Pencil, Plus, Search, 
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
-import { YbotLogo } from "./logo";
 import { t } from "@/lib/i18n";
 import { searchMessageChatIds } from "@/lib/data";
 import { useApp } from "@/lib/store";
@@ -68,7 +67,6 @@ export function Sidebar({
   const body = (
     <div className="flex h-full flex-col px-4 pb-[max(16px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))]">
       <div className="mb-4 flex items-center gap-3">
-        <YbotLogo size={40} />
         <span className="text-[18px] font-semibold">Ybot</span>
         <button type="button" onClick={() => setDrawer(false)} className="ml-auto grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "close")}>
           ×
@@ -173,8 +171,9 @@ export function Sidebar({
               >
                 <span className="truncate">{chat.title || t(lang, "newChat")}</span>
                 {(chat.unread_count ?? 0) > 0 && (
-                  <span className="grid h-5 min-w-5 place-items-center rounded-full bg-white px-1 text-[11px] font-semibold text-black" data-testid="unread-badge">
-                    {chat.unread_count}
+                  <span className="flex items-center gap-1" data-testid="unread-badge">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#3aa0ff]" data-testid="unread-dot" />
+                    <span className="text-[11px] text-mute">{chat.unread_count}</span>
                   </span>
                 )}
               </button>

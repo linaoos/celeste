@@ -484,7 +484,10 @@ async function runOne(runId: string, limits: Limits, grok: string) {
     const calls = (payload.output ?? []).filter((item) => item.type === "function_call" && item.name);
     if (calls.length === 0) {
       const raw = (payload.output_text || (payload.output ?? []).flatMap((item) => item.content ?? []).map((part) => part.text || "").join("\n")).trim();
-      const text = redactText(stripCitationMarkers(raw) || raw, secrets);
+      let text = redactText(stripCitationMarkers(raw) || raw, secrets);
+      if (secrets.length === 1) {
+        text = text.replace(/\[скрыто\](?!:)/g, "[скрыто: " + secrets[0].name + "]");
+      }
       if (!text) throw new Error("empty result");
       const sources = collectSources(payload, raw);
       const messageId = await postMessage(routine.user_id, chatId, "assistant", "text", text, {

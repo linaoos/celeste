@@ -20,6 +20,7 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { SourcesPill } from "@/components/sources-pill";
 import { t, type Lang } from "@/lib/i18n";
+import { inkOn } from "@/lib/types";
 import { extractSourcesFromText, readSources, stripCitationMarkers } from "@/lib/sources";
 import type { MessageRow } from "@/lib/types";
 
@@ -72,6 +73,7 @@ export function MessageView({
   onPreview,
   onImage,
   onSources,
+  accent = "#3aa0ff",
 }: {
   lang: Lang;
   item: MessageRow;
@@ -85,6 +87,7 @@ export function MessageView({
   onPreview?: (code: string) => void;
   onImage?: (src: string) => void;
   onSources?: (sources: ReturnType<typeof readSources>) => void;
+  accent?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -168,9 +171,9 @@ export function MessageView({
         className="group flex flex-col items-end gap-1"
         data-testid="user-message"
       >
-        <div className="max-w-[80%] rounded-[20px] bg-panel px-4 py-2.5">
+        <div className="max-w-[80%] rounded-[20px] px-4 py-2.5" style={{ background: accent, color: inkOn(accent) }} data-testid="user-bubble">
           {quote && (
-            <blockquote className="mb-2 border-l-2 border-white/20 pl-2 text-[13px] text-mute" data-testid="message-quote">
+            <blockquote className="mb-2 border-l-2 border-current/30 pl-2 text-[13px] opacity-80" data-testid="message-quote">
               {quote}
             </blockquote>
           )}

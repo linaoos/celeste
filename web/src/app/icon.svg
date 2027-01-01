@@ -1,21 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="56" fill="#07080c"/>
   <defs>
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="7" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <linearGradient id="y" gradientUnits="userSpaceOnUse" x1="128" y1="48" x2="128" y2="208">
-      <stop offset="0" stop-color="#9ad4ff"/>
-      <stop offset="1" stop-color="#2f8dff"/>
-    </linearGradient>
+    <radialGradient id="orb" cx="38%" cy="32%" r="70%">
+      <stop offset="0" stop-color="#d7ecff"/>
+      <stop offset="0.45" stop-color="#6d7cff"/>
+      <stop offset="1" stop-color="#3a2a88"/>
+    </radialGradient>
   </defs>
-  <rect width="256" height="256" rx="56" fill="#0b0d12"/>
-  <g filter="url(#glow)" fill="none" stroke="url(#y)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M70 64c16 30 36 52 58 66"/>
-    <path d="M186 64c-16 30-36 52-58 66"/>
-    <path d="M128 128v68"/>
-  </g>
+  <circle cx="128" cy="128" r="78" fill="url(#orb)"/>
+  <circle cx="104" cy="100" r="16" fill="#ffffff" opacity="0.55"/>
 </svg>

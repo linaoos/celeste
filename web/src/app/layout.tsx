@@ -11,7 +11,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Ybot",
   description: "Ybot — личный помощник с агентом Celeste",
-  icons: { icon: "/ybot-logo.svg" },
+  icons: { icon: "/icon.svg" },
 };
 
 export const viewport: Viewport = {

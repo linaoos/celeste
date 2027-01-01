@@ -42,6 +42,21 @@ export default function SettingsPage() {
           <BackButton />
           <h1 className="text-[28px] font-semibold">{t(lang, "settings")}</h1>
         </div>
+        <section className="mb-4 rounded-[22px] bg-panel p-4" data-testid="notify-section">
+          <h2 className="text-[20px] font-semibold">{t(lang, "notifyTitle")}</h2>
+          <p className="mt-1 text-[14px] text-mute">{t(lang, "notifyNote")}</p>
+          <button
+            type="button"
+            data-testid="notify-enable"
+            className="mt-3 rounded-full bg-white px-4 py-2 text-black"
+            onClick={() => {
+              if ("Notification" in window) void Notification.requestPermission();
+              if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js");
+            }}
+          >
+            {t(lang, "notifyEnable")}
+          </button>
+        </section>
         <section className="rounded-[22px] bg-panel p-4" data-testid="keys-section">
           <h2 className="text-[20px] font-semibold">{t(lang, "keys")}</h2>
           <p className="mt-1 text-[14px] text-mute">{t(lang, "keysNote")}</p>

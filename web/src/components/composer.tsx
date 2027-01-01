@@ -4,6 +4,7 @@ import { AudioLines, Camera, File, Image as ImageIcon, Mic, Plus, Square, X } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
+import { inkOn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function Composer({
@@ -157,8 +158,8 @@ export function Composer({
             else if (text.trim() || pendingFile) submit();
             else onVoice();
           }}
-          className="grid h-10 w-10 place-items-center rounded-full text-black"
-          style={{ background: accent }}
+          className="grid h-10 w-10 place-items-center rounded-full"
+          style={{ background: accent, color: inkOn(accent) }}
           aria-label={busy ? t(lang, "stop") : text.trim() || pendingFile ? t(lang, "send") : "voice"}
         >
           {busy ? <Square size={14} fill="currentColor" /> : text.trim() || pendingFile ? "↑" : <AudioLines size={18} />}

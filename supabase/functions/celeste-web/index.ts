@@ -35,6 +35,7 @@ const tools = [
           minItems: 2,
           maxItems: 6,
         },
+        multi: { type: "boolean" },
       },
       required: ["question", "options"],
       additionalProperties: false,
@@ -225,6 +226,9 @@ Deno.serve(async (req) => {
         let callName = "";
         let callArgs = "";
         let completed: unknown = null;
+        let searchStep = "";
+        let wrote = false;
+        const stepStarted = Date.now();
         const send = (data: unknown) =>
           controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"));
         const finishTool = async () => {
@@ -241,7 +245,7 @@ Deno.serve(async (req) => {
               }
               return true;
             }
-            if (protocol2) send({ status: "drawing" });
+            if (protocol2) send({ status: "drawing", step: { id: "draw", kind: "draw", label: "draw", phase: "start" } });
             const drawn = await draw(prompt, key);
             if (!drawn) {
               if (protocol2) send({ error: "image failed" });
@@ -278,7 +282,7 @@ Deno.serve(async (req) => {
               : [];
             if (question && options.length >= 2) {
               if (protocol2) {
-                send({ question: { title: question.slice(0, 240), options } });
+                send({ question: { title: question.slice(0, 240), options, multi: args.multi === true } });
                 return true;
               }
               const other = lang === "English" ? "Other" : "Другое";
@@ -340,6 +344,15 @@ Deno.serve(async (req) => {
                   if (typeof event.item.name === "string") callName = event.item.name;
                   if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
                 }
+                if (type.includes("web_search") || event.item?.type === "web_search_call") {
+                  const action = event.item?.action || event.action || {};
+                  const reading = action.type === "open_page" || action.type === "find_in_page";
+                  const detail = typeof action.url === "string" ? action.url : typeof action.query === "string" ? action.query : "";
+                  if (!searchStep) {
+                    searchStep = reading ? "read" : "search";
+                    send({ status: reading ? "read" : "search", step: { id: "search", kind: searchStep, label: reading ? "read" : "search", detail, phase: "start" } });
+                  }
+                }
                 if (event.response && typeof event.response === "object") completed = event.response;
                 else if (Array.isArray(event.citations) || Array.isArray(event.output)) completed = event;
                 const delta = event.delta ?? "";
@@ -348,6 +361,14 @@ Deno.serve(async (req) => {
                   delta &&
                   (type === "response.output_text.delta" || type === "response.text.delta" || !type)
                 ) {
+                  if (searchStep) {
+                    send({ step: { id: "search", kind: searchStep, label: searchStep, phase: "end", durationMs: Date.now() - stepStarted } });
+                    searchStep = "";
+                  }
+                  if (!wrote) {
+                    wrote = true;
+                    send({ status: "write" });
+                  }
                   text += delta;
                   send({ delta });
                 }
