@@ -1,10 +1,10 @@
-import Link from "next/link";
+import { BackButton } from "@/components/back-button";
 
 export default function PreviewLibrary() {
   return (
     <main className="h-dvh overflow-auto bg-ink px-4 py-5">
       <div className="mb-5 flex items-center gap-3">
-        <Link href="/preview" className="grid h-10 w-10 place-items-center rounded-full bg-panel">‹</Link>
+        <BackButton fallback="/preview" />
         <h1 className="text-[28px] font-semibold">Библиотека</h1>
       </div>
       <article className="rounded-[22px] bg-panel p-4">

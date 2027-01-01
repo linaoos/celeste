@@ -10,6 +10,7 @@ import { Composer } from "./composer";
 import { Mascot, type MascotMood } from "./mascot";
 import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
 import { ApprovalCard } from "./approval-card";
+import { BackButton } from "./back-button";
 import { QuestionCard } from "./question-card";
 import { RoutineCard } from "./routine-card";
 import { Sidebar } from "./sidebar";
@@ -50,6 +51,11 @@ const voiceTicketSchema = z.object({ value: z.string().min(8) });
 
 export function AppShell({ preview = false }: { preview?: boolean }) {
   const router = useRouter();
+  const secondaryChat = useSyncExternalStore(
+    () => () => undefined,
+    () => new URLSearchParams(window.location.search).has("chat"),
+    () => false,
+  );
   const reduce = useReducedMotion();
   const state = useApp();
   const {
@@ -95,6 +101,21 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
   }, [messages, question, busy]);
+
+  useEffect(() => {
+    if (preview || !activeChat || busy) return;
+    const chatId = activeChat;
+    const timer = window.setInterval(() => {
+      void listMessages(chatId).then((rows) => {
+        setMessages((prev) => {
+          if (prev.some((item) => item.kind === "stream")) return prev;
+          if (rows.length === prev.length && rows.at(-1)?.id === prev.at(-1)?.id && rows.at(-1)?.content === prev.at(-1)?.content) return prev;
+          return rows;
+        });
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [preview, activeChat, busy, setMessages]);
 
   async function boot() {
     const settings = await loadSettings();
@@ -662,9 +683,13 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           <div className="bg-blue/20 px-4 py-2 text-center text-[13px]">{t(lang, "previewBanner")}</div>
         )}
         <header className="flex items-center gap-2 px-3 py-3">
-          <button type="button" onClick={() => setDrawer(true)} className="grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "menu")}>
-            <Menu size={18} />
-          </button>
+          {secondaryChat ? (
+            <BackButton fallback="/automations" />
+          ) : (
+            <button type="button" onClick={() => setDrawer(true)} className="grid h-10 w-10 place-items-center rounded-full bg-panel lg:hidden" aria-label={t(lang, "menu")}>
+              <Menu size={18} />
+            </button>
+          )}
           <div className="flex flex-1 flex-col items-center">
             <Mascot bot={bot} size={52} mood={mood} />
             <button type="button" onClick={() => setSheet("edit")} className="mt-1 rounded-full bg-panel px-3 py-0.5 text-[13px]" data-testid="bot-name">
@@ -686,9 +711,13 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
                 key={item.id}
                 lang={lang}
                 text={item.content}
+                resolved={item.payload.approval_status === "approved" || item.payload.approval_status === "rejected" ? item.payload.approval_status : null}
                 onResolve={(approved) => {
                   const runId = typeof item.payload.routine_run_id === "string" ? item.payload.routine_run_id : "";
-                  if (runId) void resolveApproval(runId, approved).then(() => listMessages(item.chat_id).then(setMessages));
+                  if (!runId) return;
+                  void resolveApproval(runId, approved)
+                    .then(() => updateMessage(item.id, item.content, { ...item.payload, approval_status: approved ? "approved" : "rejected" }))
+                    .then(() => listMessages(item.chat_id).then(setMessages));
                 }}
               />
             ) : item.kind === "routine" && item.payload.saved !== true ? (

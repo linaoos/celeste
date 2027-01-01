@@ -33,9 +33,38 @@ type Checkpoint = {
   name?: string;
   input?: unknown;
   output?: string;
+  call_id?: string;
   approved?: boolean;
+  executed?: boolean;
   at?: string;
 };
+
+function stableArgs(value: unknown) {
+  return JSON.stringify(value ?? {});
+}
+
+function toolHistory(checkpoints: Checkpoint[]) {
+  return checkpoints
+    .filter((item) => item.kind === "tool" && item.name && item.output)
+    .map((item) => `${item.name} ${stableArgs(item.input)}: ${item.output}`)
+    .join("\n\n");
+}
+
+function identicalCount(checkpoints: Checkpoint[], name: string, input: unknown) {
+  const key = stableArgs(input);
+  return checkpoints.filter((item) => item.kind === "tool" && item.name === name && stableArgs(item.input) === key).length;
+}
+
+function localizeRunError(message: string) {
+  if (message === "step limit") return "Достигнут лимит шагов.";
+  if (message === "empty result") return "Пустой ответ.";
+  if (message === "routine missing") return "Рутина не найдена.";
+  if (message === "rejected") return "Отклонено.";
+  if (message === "daily limit") return "Лимит запусков на сегодня исчерпан.";
+  if (message.startsWith("model ")) return "Модель вернула ошибку.";
+  if (message === "repeated tool call") return "Один и тот же вызов инструмента повторился больше двух раз.";
+  return message;
+}
 
 const tools = [
   { type: "web_search" },
@@ -329,16 +358,23 @@ async function runOne(runId: string, limits: Limits, grok: string) {
   const tokenUsage = claimed.token_usage && typeof claimed.token_usage === "object" ? { ...(claimed.token_usage as Json) } : {};
   const toolUsage = claimed.tool_usage && typeof claimed.tool_usage === "object" ? { ...(claimed.tool_usage as Json) } : {};
 
-  const history = checkpoints
-    .filter((item) => item.kind === "tool" && item.name && item.output)
-    .map((item) => `${item.name}: ${item.output}`)
-    .join("\n\n");
   const approved = checkpoints.some((item) => item.kind === "approval" && item.approved);
   const pending = [...checkpoints].reverse().find((item) => item.kind === "pending_http");
 
-  if (pending && approved && pending.input && typeof pending.input === "object") {
-    const output = await callHttp(routine.user_id, pending.input as Json);
-    checkpoints.push({ kind: "tool", name: "http_request", input: pending.input, output, at: new Date().toISOString() });
+  if (pending && approved && pending.input && typeof pending.input === "object" && pending.executed !== true) {
+    const already = checkpoints.some((item) => item.kind === "tool" && item.name === "http_request" && stableArgs(item.input) === stableArgs(pending.input));
+    if (!already) {
+      const output = await callHttp(routine.user_id, pending.input as Json);
+      checkpoints.push({
+        kind: "tool",
+        name: "http_request",
+        input: pending.input,
+        output,
+        call_id: pending.call_id,
+        at: new Date().toISOString(),
+      });
+    }
+    pending.executed = true;
     await patch("routine_runs?id=eq." + runId, { checkpoints });
   }
 
@@ -348,6 +384,7 @@ async function runOne(runId: string, limits: Limits, grok: string) {
       await rpc("routine_queue_send", { payload: { run_id: runId, routine_id: routine.id } });
       return "checkpoint";
     }
+    const history = toolHistory(checkpoints);
     const response = await fetch("https://api.grok.com/v1/responses", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + grok },
@@ -357,6 +394,8 @@ async function runOne(runId: string, limits: Limits, grok: string) {
         instructions:
           "Ты выполняешь сохранённую задачу Ybot по расписанию. Отвечай по-русски, кратко и по делу. " +
           "Для свежих фактов используй веб-поиск. Не выдумывай источники. " +
+          "Если результат инструмента уже есть ниже, не вызывай тот же инструмент с теми же аргументами снова. Сразу напиши итоговый ответ. " +
+          "Если инструкция называет сохранённый ключ, передай его имя в secret_name. " +
           "Часовой пояс задачи: " + routine.timezone + ".",
         input: "Задача: " + routine.name + "\nИнструкция: " + routine.instruction + (history ? "\n\nУже сделано:\n" + history : ""),
         tools,
@@ -402,11 +441,23 @@ async function runOne(runId: string, limits: Limits, grok: string) {
       steps += 1;
       const name = call.name || "";
       const args = parseArgs(call.arguments || "{}");
+      const callId = typeof call.call_id === "string" ? call.call_id : "";
+      const prior = callId
+        ? checkpoints.find((item) => item.kind === "tool" && item.call_id === callId && item.output)
+        : undefined;
+      if (prior?.output) continue;
+      if (identicalCount(checkpoints, name, args) >= 2) throw new Error("repeated tool call");
+      const reused = [...checkpoints].reverse().find((item) => item.kind === "tool" && item.name === name && stableArgs(item.input) === stableArgs(args) && item.output);
+      if (reused?.output) {
+        checkpoints.push({ kind: "tool", name, input: args, output: reused.output, call_id: callId, at: new Date().toISOString() });
+        await patch("routine_runs?id=eq." + runId, { checkpoints, token_usage: tokenUsage, tool_usage: toolUsage });
+        continue;
+      }
       toolUsage[name] = Number(toolUsage[name] || 0) + 1;
       if (name === "http_request") {
         const method = typeof args.method === "string" ? args.method : "GET";
-        if (needsApproval(method, routine.requires_approval_for_actions) && !approved) {
-          checkpoints.push({ kind: "pending_http", name, input: args, at: new Date().toISOString() });
+        if (needsApproval(method, routine.requires_approval_for_actions)) {
+          checkpoints.push({ kind: "pending_http", name, input: args, call_id: callId, at: new Date().toISOString() });
           await postMessage(
             routine.user_id,
             chatId,
@@ -436,11 +487,14 @@ async function runOne(runId: string, limits: Limits, grok: string) {
           output = stored?.url || "image stored";
         }
       } else output = "unknown tool";
-      checkpoints.push({ kind: "tool", name, input: args, output, at: new Date().toISOString() });
+      checkpoints.push({ kind: "tool", name, input: args, output, call_id: callId, at: new Date().toISOString() });
+      const openApproval = [...checkpoints].reverse().find((item) => item.kind === "approval" && item.approved && item.executed !== true);
+      if (openApproval) openApproval.executed = true;
+      if (pending) pending.executed = true;
       await patch("routine_runs?id=eq." + runId, { checkpoints, token_usage: tokenUsage, tool_usage: toolUsage });
     }
   }
-  throw new Error("step limit");
+  throw new Error(localizeRunError("step limit"));
 }
 
 Deno.serve(async (req) => {
@@ -464,7 +518,7 @@ Deno.serve(async (req) => {
       await rpc("routine_queue_delete", { message_id: job.msg_id });
       return reply({ processed: 1, status });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "failed";
+      const message = localizeRunError(error instanceof Error ? error.message : "failed");
       await patch("routine_runs?id=eq." + job.message.run_id, {
         status: "failed",
         finished_at: new Date().toISOString(),

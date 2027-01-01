@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { BackButton } from "@/components/back-button";
 import { Pause, Play, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "@/lib/i18n";
 import {
   cronFromPicker,
@@ -41,7 +42,8 @@ export default function AutomationsPage() {
   const [weekday, setWeekday] = useState(1);
   const [everyHours, setEveryHours] = useState(2);
   const [custom, setCustom] = useState("0 8 * * 1-5");
-  const zone = userTimezone();
+  const zone = useSyncExternalStore(() => () => undefined, userTimezone, () => "UTC");
+  const readyDates = useSyncExternalStore(() => () => undefined, () => true, () => false);
 
   async function reload() {
     const [nextRoutines, nextRuns, nextUsage, settings] = await Promise.all([
@@ -101,8 +103,9 @@ export default function AutomationsPage() {
       setInstruction("");
       setEditing(null);
       await reload();
-    } catch {
-      setError(t(lang, "routineSaveFail"));
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "";
+      setError(message.includes("active routine limit") ? t(lang, "routineLimit") : t(lang, "routineSaveFail"));
     }
   }
 
@@ -118,8 +121,10 @@ export default function AutomationsPage() {
     <main className="h-dvh overflow-auto bg-ink px-4 py-5 pb-[max(20px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))] text-text">
       <div className="mx-auto w-full max-w-3xl">
         <div className="mb-5 flex items-center gap-3">
-          <Link href="/chat" className="grid h-10 w-10 place-items-center rounded-full bg-panel">‹</Link>
-          <h1 className="text-[28px] font-semibold">{t(lang, "automations")}</h1>
+          <BackButton
+            onBack={editing || historyFor ? () => { setEditing(null); setHistoryFor(null); } : undefined}
+          />
+          <h1 className="text-[28px] font-semibold">{editing ? t(lang, "edit") : historyFor ? t(lang, "runHistory") : t(lang, "automations")}</h1>
         </div>
         <p className="mb-2 text-[14px] text-mute">{t(lang, "automationsNote")}</p>
         <p className="mb-4 text-[14px]" data-testid="routine-usage">
@@ -204,7 +209,7 @@ export default function AutomationsPage() {
               <p className="mt-2 whitespace-pre-wrap text-[15px]">{routine.instruction}</p>
               <p className="mt-2 text-[14px] text-mute">{describeSchedule(routine.schedule, lang)}</p>
               <p className="mt-1 text-[14px]" data-testid="routine-next">
-                {t(lang, "nextRun")}: {formatInZone(routine.next_run_at, zone, lang)}
+                {t(lang, "nextRun")}: {readyDates ? formatInZone(routine.next_run_at, zone, lang) : "—"}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" data-testid="routine-test" onClick={() => void testRoutine(routine.id).then(reload)} className="rounded-full bg-white px-3 py-1.5 text-[13px] text-black">
@@ -226,7 +231,7 @@ export default function AutomationsPage() {
                   {runs.filter((run) => run.routine_id === routine.id).map((run) => (
                     <div key={run.id} className="rounded-2xl bg-raised px-3 py-2 text-[13px]">
                       <div>{statusLabel(run.status)} · {durationLabel(run.started_at, run.finished_at)}</div>
-                      {run.error && <div className="text-mute">{run.error}</div>}
+                      {run.error && <div className="text-mute">{localizeError(run.error)}</div>}
                       {run.output_message_id && routine.chat_id && (
                         <Link href={`/chat?chat=${routine.chat_id}&message=${run.output_message_id}`} className="text-white underline">
                           {t(lang, "openResult")}
@@ -260,6 +265,15 @@ export default function AutomationsPage() {
       )}
     </main>
   );
+}
+
+function localizeError(error: string) {
+  if (error === "step limit") return "Достигнут лимит шагов.";
+  if (error === "rejected") return "Отклонено.";
+  if (error === "daily limit") return "Лимит запусков на сегодня исчерпан.";
+  if (error === "empty result") return "Пустой ответ.";
+  if (error.startsWith("model ")) return "Модель вернула ошибку.";
+  return error;
 }
 
 function statusLabel(status: RoutineRunRow["status"]) {

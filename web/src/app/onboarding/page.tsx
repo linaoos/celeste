@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { BackButton } from "@/components/back-button";
 import { Mascot } from "@/components/mascot";
 import { QuestionCard } from "@/components/question-card";
 import { Composer } from "@/components/composer";
@@ -88,9 +89,7 @@ export default function OnboardingPage() {
   return (
     <main className="flex h-dvh flex-col bg-ink px-4 pb-[max(8px,var(--safe-bottom))] pt-[max(12px,var(--safe-top))]">
       <div className="flex items-center justify-between">
-        <button type="button" onClick={() => setStep(Math.max(0, step - 1))} className="grid h-10 w-10 place-items-center rounded-full bg-panel">
-          ‹
-        </button>
+        <BackButton fallback="/chat" onBack={() => setStep(Math.max(0, step - 1))} />
         <button type="button" onClick={() => void finish(bots)} className="text-mute">
           {t(lang, "skip")}
         </button>

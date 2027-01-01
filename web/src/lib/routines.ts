@@ -111,15 +111,14 @@ export async function saveRoutine(draft: RoutineDraft, botId: string, id?: strin
     instruction: draft.instruction.trim().slice(0, 4000),
     schedule: normalizeSchedule(draft.schedule),
     timezone: draft.timezone,
-    enabled: true,
   };
   if (id) {
     const { error } = await supabase.from("routines").update(row).eq("id", id);
-    if (error) throw error;
+    if (error) throw new Error(error.message);
     return;
   }
-  const { error } = await supabase.from("routines").insert(row);
-  if (error) throw error;
+  const { error } = await supabase.from("routines").insert({ ...row, enabled: true });
+  if (error) throw new Error(error.message);
 }
 
 export async function setRoutineEnabled(id: string, enabled: boolean) {

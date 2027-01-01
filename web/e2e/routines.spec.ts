@@ -50,6 +50,72 @@ test("create a routine from chat, test it, pause it, and open history", async ({
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
+test("automations has no hydration errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await signUp(page);
+  await page.goto("/automations");
+  await expect(page.getByTestId("routine-usage")).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expect(page.getByTestId("routine-usage")).toBeVisible();
+  expect(errors.filter((text) => /418|hydrat/i.test(text)), errors.join("\n")).toEqual([]);
+});
+
+test("a keyed GET finishes with one result message", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signUp(page);
+  await page.goto("/settings");
+  await page.getByTestId("key-name").fill("HTTPBIN");
+  await page.getByTestId("key-value").fill("routine-secret");
+  await page.getByTestId("key-save").click();
+  await expect(page.getByText("HTTPBIN")).toBeVisible();
+  await page.goto("/automations");
+  await page.getByTestId("routine-name").fill("Заголовки");
+  await page.getByTestId("routine-instruction").fill(
+    "Сделай один GET запрос на https://httpbin.org/headers. Передай secret_name HTTPBIN. Верни HTTP статус и значение заголовка Authorization из ответа. Не повторяй запрос.",
+  );
+  await page.getByTestId("routine-save").click();
+  await page.getByTestId("routine-test").click();
+  await page.getByTestId("routine-history").click();
+  await expect(page.getByTestId("routine-history-list")).toContainText("Готово", { timeout: 120_000 });
+  await page.getByRole("link", { name: "Открыть результат" }).click();
+  await expect(page.getByTestId("assistant-message").last()).toBeVisible();
+  await expect(page.getByTestId("assistant-message").last()).not.toHaveText("");
+});
+
+test("approving a POST runs it once and posts a result", async ({ page }) => {
+  test.setTimeout(180_000);
+  await signUp(page);
+  await page.goto("/automations");
+  await page.getByTestId("routine-name").fill("Запись");
+  await page.getByTestId("routine-instruction").fill(
+    "Сделай один POST запрос на https://httpbin.org/post с JSON {\"ok\":true}. После ответа напиши итог. Не повторяй запрос.",
+  );
+  await page.getByTestId("routine-save").click();
+  await page.getByTestId("routine-test").click();
+  await page.getByTestId("routine-history").click();
+  await expect(page.getByTestId("routine-history-list")).toContainText("Ждёт подтверждения", { timeout: 90_000 });
+  await page.getByRole("link", { name: "Открыть результат" }).count();
+  await page.goto("/chat");
+  await expect(page.getByPlaceholder("Напишите сообщение…")).toBeVisible({ timeout: 20_000 });
+  if (!(await page.getByTestId("approval-card").isVisible())) {
+    if (await page.getByLabel("Меню").isVisible()) await page.getByLabel("Меню").click();
+    await page.getByRole("button", { name: /Запись/ }).locator("visible=true").click();
+    await page.keyboard.press("Escape");
+  }
+  await expect(page.getByTestId("approval-card")).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("approve-approval").click();
+  await expect(page.getByTestId("approval-resolved")).toHaveText("Одобрено", { timeout: 20_000 });
+  await page.reload();
+  await expect(page.getByTestId("approval-resolved")).toHaveText("Одобрено", { timeout: 20_000 });
+  await expect(page.getByTestId("approve-approval")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-message").last()).toContainText("200", { timeout: 120_000 });
+});
+
 test("a routine run past the daily limit is marked and shown", async ({ page }) => {
   test.setTimeout(120_000);
   const errors: string[] = [];

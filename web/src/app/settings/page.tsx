@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { BackButton } from "@/components/back-button";
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { deleteUserSecret, listUserSecrets, saveUserSecret, type UserSecretRow } from "@/lib/routines";
@@ -39,7 +39,7 @@ export default function SettingsPage() {
     <main className="h-dvh overflow-auto bg-ink px-4 py-5 pb-[max(20px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))] text-text">
       <div className="mx-auto w-full max-w-3xl">
         <div className="mb-5 flex items-center gap-3">
-          <Link href="/chat" className="grid h-10 w-10 place-items-center rounded-full bg-panel">‹</Link>
+          <BackButton />
           <h1 className="text-[28px] font-semibold">{t(lang, "settings")}</h1>
         </div>
         <section className="rounded-[22px] bg-panel p-4" data-testid="keys-section">

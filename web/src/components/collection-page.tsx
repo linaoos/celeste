@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { BackButton } from "@/components/back-button";
 import { useEffect, useState } from "react";
 import { t, type Msg } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
@@ -69,9 +69,7 @@ export function CollectionPage({
   return (
     <main className="h-dvh overflow-auto bg-ink px-4 py-5 pb-[max(20px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))] text-text">
       <div className="mb-5 flex items-center gap-3">
-        <Link href="/chat" className="grid h-10 w-10 place-items-center rounded-full bg-panel">
-          ‹
-        </Link>
+        <BackButton />
         <h1 className="text-[28px] font-semibold">{t(lang, titleKey)}</h1>
       </div>
       <p className="mb-4 text-[14px] text-mute">
