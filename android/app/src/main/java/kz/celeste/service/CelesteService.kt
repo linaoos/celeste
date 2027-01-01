@@ -90,10 +90,9 @@ class CelesteService:LifecycleService(),SavedStateRegistryOwner {
             session.launch{failed=error;abort()}
         }) else null
         backend=v
-        val a=Agent(Cloud,v,::visible,::pulse){title,body->
-            runCatching{notifications.notify(42,notice(body,"cards").setContentTitle(title)
-                .setStyle(Notification.BigTextStyle().bigText(body)).setAutoCancel(true).build())}
-        }
+        val a=Agent(Cloud,v,::visible,::pulse,{title,body->
+            kz.celeste.notify.Notices.post(this,kz.celeste.data.Crew.activeId.value,title,body)
+        },kz.celeste.data.Crew.activeId.value)
         agent=a
         job=jobs.launch(start=CoroutineStart.LAZY){
             var status="ok"

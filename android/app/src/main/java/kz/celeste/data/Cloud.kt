@@ -9,7 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.*
 import java.util.concurrent.TimeUnit
 
-const val PROMPT = "Ты Celeste, голосовой ассистент на телефоне пользователя. Говори по-русски коротко и спокойно, тёплым и уверенным тоном. Если задача - действие на телефоне, выполняй её молча через инструменты и не пересказывай шаги. Отвечай голосом только когда пользователь задал вопрос; короткие ответы (до 25 слов) говори, длинные отправляй через show_card и сообщай одной фразой. Перед отправкой сообщений, платежами, удалением и любыми действиями от имени пользователя запрашивай подтверждение через ask_user. Никогда не читай и не трогай запрещённые приложения. Если не уверена в результате шага, проверь экран через get_screen. После двух неудачных попыток остановись и сообщи."
+const val PROMPT = "Ты коллега пользователя в Ybot. Говори по-русски коротко и спокойно. Обычные действия на телефоне выполняй сразу и не пересказывай шаги. Подтверждение через ask_user нужно только перед отправкой сообщения, платежом, удалением и изменением переписки. Короткие ответы говори через speak, длинные отправляй через show_card. График, схему или анимацию показывай через show_visual. Картинку рисуй через generate_image только по просьбе. Напоминание или предложение можно отправить через notify_user, без спама. Если управление экраном недоступно, не пытайся его вызвать. Никогда не читай и не трогай запрещённые приложения."
 fun obj(vararg pairs:Pair<String,Any>)=JSONObject().apply { pairs.forEach { put(it.first,it.second) } }
 enum class Phase { IDLE, LISTENING, THINKING, ACTING, SPEAKING, ERROR, CONFIRM }
 object Hub {
@@ -23,12 +23,21 @@ object Hub {
     val blocked=MutableStateFlow(setOf<String>())
     val english get()=prefs.value.optString("language")=="en"
     fun tr(ru:String,en:String)=if(english) en else ru
-    fun message(s:String){messages.value=(messages.value+s).takeLast(60)}
-    fun config()=obj("language" to prefs.value.optString("language","ru"),"limit" to prefs.value.optInt("word_limit",25))
+    fun message(s:String){
+        messages.value=(messages.value+s).takeLast(60)
+        val mine=s.startsWith("› ")
+        Crew.appendActive(ChatItem(Crew.newId(),Crew.activeId.value,mine,if(mine)"user" else "text",s.removePrefix("› ")))
+    }
+    fun config():JSONObject {
+        val mate=Crew.active()
+        return obj("language" to prefs.value.optString("language","ru"),"limit" to prefs.value.optInt("word_limit",25),
+            "core" to true,"screen" to Crew.screenAllowed(),"colleague" to mate.name,"role" to mate.role,
+            "colleague_id" to mate.id,"premium" to Crew.premium.value)
+    }
 }
 interface TextBackend { suspend fun next(context:String):JSONObject }
 object Cloud:TextBackend {
-    val http=OkHttpClient.Builder().callTimeout(38,TimeUnit.SECONDS).build()
+    val http=OkHttpClient.Builder().callTimeout(70,TimeUnit.SECONDS).build()
     @Volatile private var jwt=""
     private var refresh=""
     private var expires=0L
@@ -59,6 +68,7 @@ object Cloud:TextBackend {
         check(j.has("access_token")){"Проверьте почту / Check email"}
         session(j)
         Hub.prefs.value=rows("settings").optJSONObject(0)?:JSONObject()
+        Crew.restore(Hub.prefs.value)
         val apps=rows("blocked_apps")
         Hub.blocked.value=(0 until apps.length()).map{apps.getJSONObject(it).getString("package")}.toSet()
         logged.value=true
@@ -75,4 +85,7 @@ object Cloud:TextBackend {
         JSONObject(send("functions/v1/celeste-"+name,b,"POST"))
     }
     override suspend fun next(context:String)=function("chat",Hub.config().put("input",context))
+    suspend fun draw(prompt:String)=withContext(Dispatchers.IO){
+        JSONObject(send("functions/v1/celeste-chat",Hub.config().put("draw",prompt.take(400)),"POST"))
+    }
 }
