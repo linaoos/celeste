@@ -37,7 +37,7 @@ import { chatTitleFrom, readAttachmentText } from "@/lib/files";
 import { describeSchedule, markChatRead, resolveApproval, saveRoutine, userTimezone, type RoutineDraft } from "@/lib/routines";
 import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { mascotAccent, nextMascot, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
+import { mascotAccent, nextMascot, pendingQuestion, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
 import { blobToBase64, recordClip, VoiceSession, type VoicePhase } from "@/lib/voice";
 
 type VoiceNote =
@@ -117,8 +117,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     if (Date.now() - notifyAt.current < 30000) return;
     notifyAt.current = Date.now();
     const chat = unread[0];
-    const note = new Notification(chat.title || "Ybot", { body: t(lang, "workTrace"), tag: chat.id });
-    note.onclick = () => window.focus();
+    void listMessages(chat.id).then((rows) => {
+      const last = [...rows].reverse().find((item) => item.role === "assistant" && item.content.trim());
+      const body = (last?.content ?? chat.title ?? "Ybot").replace(/\s+/g, " ").trim().slice(0, 100);
+      const note = new Notification(chat.title || "Ybot", { body, tag: chat.id });
+      note.onclick = () => window.focus();
+    });
   }, [chats, activeChat, preview, lang]);
 
   useEffect(() => {
@@ -181,7 +185,9 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       void markChatRead(current.id);
       const loaded = await listMessages(current.id);
       const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
-      setMessages(await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru"));
+      const readyMessages = await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru");
+      setMessages(readyMessages);
+      setQuestion(pendingQuestion(readyMessages));
     } else {
       const first = nextBots[0];
       const chat = await createChat(first?.id ?? "a", t(settings?.language === "en" ? "en" : "ru", "newChat"));
@@ -243,6 +249,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       setActiveChat(existing.id);
       setActiveBot(id);
       setMessages(ready);
+      setQuestion(pendingQuestion(ready));
     } else {
       await newChat(id, list);
     }
@@ -270,6 +277,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setActiveChat(chat.id);
     setActiveBot(id);
     setMessages([hello]);
+    setQuestion(null);
   }
 
   async function send(text: string, file?: File) {
@@ -465,9 +473,16 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       const options = streamed.question.options.includes(t(lang, "other"))
         ? streamed.question.options
         : [...streamed.question.options, t(lang, "other")];
-      await push(chatId, "assistant", streamed.question.title);
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "question",
+        content: streamed.question.title,
+        payload: { options, allowOther: true, multi: streamed.question.multi === true },
+      });
+      setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
       setBusy(false);
-      setQuestion({ title: streamed.question.title, options, allowOther: true });
+      setQuestion({ title: streamed.question.title, options, allowOther: true, multi: streamed.question.multi === true });
       return;
     }
     if (streamed.status < 400 && streamed.text.trim()) {
@@ -768,7 +783,10 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           if (!preview) {
             void markChatRead(id);
             setChats(chats.map((item) => (item.id === id ? { ...item, unread_count: 0 } : item)));
-            void listMessages(id).then(setMessages);
+            void listMessages(id).then((rows) => {
+              setMessages(rows);
+              setQuestion(pendingQuestion(rows));
+            });
           }
         }}
         onTogglePin={(id) => void togglePin(id)}
@@ -807,7 +825,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
-          {visible.filter((item) => !(question && item.role === "assistant" && item.content === question.title)).map((item) => (
+          {visible.filter((item) => !(question && item.kind === "question" && item.content === question.title)).map((item) => (
             item.kind === "approval" ? (
               <ApprovalCard
                 key={item.id}

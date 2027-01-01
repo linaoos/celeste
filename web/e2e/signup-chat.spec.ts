@@ -101,6 +101,47 @@ test("a sources reply has no console errors", async ({ page }) => {
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
+test("a multi-select question keeps both picks until confirm", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.route("**/api/chat", async (route) => {
+    const body = route.request().postDataJSON() as { input?: string };
+    const input = String(body.input ?? "");
+    const payload = input.includes("Яблоко, Груша")
+      ? [{ delta: "Записала оба фрукта." }, { done: true, text: "Записала оба фрукта." }]
+      : [{ question: { title: "Какие фрукты взять?", options: ["Яблоко", "Груша", "Слива"], multi: true } }];
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: payload.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+    });
+  });
+
+  await signUp(page);
+  await page.getByRole("button", { name: "Пропустить" }).click();
+  await page.waitForURL(/\/chat/);
+  await page.getByPlaceholder("Напишите сообщение…").fill("Спроси, какие фрукты взять, и разреши выбрать несколько.");
+  await page.getByLabel("Отправить").click();
+  await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Выберите все подходящие варианты")).toBeVisible();
+  await page.getByRole("button", { name: "Яблоко" }).click();
+  await page.getByRole("button", { name: "Груша" }).click();
+  await expect(page.getByTestId("question-confirm")).toBeEnabled();
+  await expect(page.getByTestId("user-bubble")).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByTestId("question-card")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Выберите все подходящие варианты")).toBeVisible();
+  await page.getByRole("button", { name: "Яблоко" }).click();
+  await page.getByRole("button", { name: "Груша" }).click();
+  await page.getByTestId("question-confirm").click();
+  await expect(page.getByTestId("user-bubble").last()).toContainText("Яблоко, Груша");
+  await expect(page.getByTestId("assistant-message").last()).toContainText("Записала оба фрукта.", { timeout: 20_000 });
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
 test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page);
@@ -132,6 +173,7 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   const choice = page.getByTestId("question-card").locator("button").filter({ hasNotText: "×" }).first();
   const choiceText = (await choice.locator("span").last().innerText()).trim();
   await choice.click();
+  if (await page.getByTestId("question-confirm").count()) await page.getByTestId("question-confirm").click();
   await expect(page.locator("section").getByText(choiceText, { exact: true })).toBeVisible();
   await expect(page.getByTestId("assistant-message").last()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("question-card")).toHaveCount(0, { timeout: 60_000 });

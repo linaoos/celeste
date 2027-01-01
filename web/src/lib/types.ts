@@ -38,6 +38,21 @@ export type Question = {
   multi?: boolean;
 };
 
+export function pendingQuestion(rows: MessageRow[]): Question | null {
+  const last = [...rows].reverse().find((item) => item.role === "user" || item.role === "assistant");
+  if (!last || last.role !== "assistant" || last.kind !== "question") return null;
+  const options = Array.isArray(last.payload.options)
+    ? last.payload.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  if (!last.content.trim() || options.length < 2) return null;
+  return {
+    title: last.content,
+    options,
+    allowOther: last.payload.allowOther !== false,
+    multi: last.payload.multi === true,
+  };
+}
+
 export const mascotLabel: Record<MascotId, string> = {
   celeste: "Селеста",
   mira: "Мира",
