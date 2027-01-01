@@ -84,7 +84,6 @@ export function botsFromSettings(settings: SettingsView | null): Bot[] {
 }
 
 export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
-  const supabase = createClient();
   const colleagues = bots.map((bot) => ({
     id: bot.id,
     name: bot.name,
@@ -132,6 +131,13 @@ async function requireSession() {
   const refreshed = await supabase.auth.refreshSession();
   if (!refreshed.data.session) throw new Error("auth");
   return supabase;
+}
+
+export async function deleteStudyGoal(id: string) {
+  const supabase = await requireSession();
+  const { data, error } = await supabase.from("study_goals").delete().eq("id", id).select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("missing");
 }
 
 export async function deleteChat(id: string) {

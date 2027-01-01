@@ -7,8 +7,9 @@ import { SourcesPanel, SourcesPill } from "@/components/sources-pill";
 import { fsrs, generatorParameters, Rating, createEmptyCard } from "ts-fsrs";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { adaptPlan, buildPlan, parseModelJson, readModelPlan, type StudyLesson, type StudyPlan } from "@/lib/study";
-import { botsFromSettings, deleteChat, listChats, loadSettings, updateChat } from "@/lib/data";
+import { adaptPlan, buildPlan, parseModelJson, readModelPlan, zonedDate, type StudyLesson, type StudyPlan } from "@/lib/study";
+import { botsFromSettings, deleteChat, deleteStudyGoal, listChats, loadSettings, updateChat } from "@/lib/data";
+import { userTimezone } from "@/lib/routines";
 import { readSources, type SourceRef } from "@/lib/sources";
 import { createClient } from "@/lib/supabase/client";
 import { t } from "@/lib/i18n";
@@ -51,10 +52,12 @@ export default function StudyPage() {
   const [done, setDone] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [openSources, setOpenSources] = useState<SourceRef[] | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const zone = userTimezone();
 
   useEffect(() => {
     const supabase = createClient();
-    void supabase.from("study_goals").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle().then(({ data }) => {
+    void supabase.from("study_goals").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle().then(({ data }: { data: Goal | null }) => {
       if (data) setGoal(data as Goal);
     });
     void Promise.all([loadSettings(), listChats()]).then(([settings, chats]) => {
@@ -64,7 +67,7 @@ export default function StudyPage() {
   }, [setBots, setChats]);
 
   const lessons = useMemo(() => goal?.plan.modules.flatMap((module) => module.lessons) ?? [], [goal]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = zonedDate(zone);
   const todays = lessons.filter((lesson) => lesson.date <= today && !done.includes(lesson.id));
 
   async function savePlan(next: Goal) {
@@ -81,6 +84,7 @@ export default function StudyPage() {
       deadline: current.deadline,
       minutes: current.minutes,
       lesson: lesson.title,
+      timezone: zone,
     });
     const practice = await askStudy({
       study: "practice",
@@ -89,6 +93,7 @@ export default function StudyPage() {
       deadline: current.deadline,
       minutes: current.minutes,
       lesson: lesson.title,
+      timezone: zone,
     });
     if (!materials.ok && !practice.ok) return;
     const parsedPractice = parseModelJson(practice.text) as { quiz?: StudyLesson["quiz"] } | null;
@@ -108,9 +113,9 @@ export default function StudyPage() {
   async function createGoal() {
     if (!topic.trim() || !deadline || busy) return;
     setBusy(true);
-    const local = buildPlan(topic.trim(), level, deadline, minutes);
-    const modeled = await askStudy({ study: "plan", topic: topic.trim(), level, deadline, minutes });
-    const parsed = modeled.ok ? readModelPlan(parseModelJson(modeled.text)) : null;
+    const local = buildPlan(topic.trim(), level, deadline, minutes, zone);
+    const modeled = await askStudy({ study: "plan", topic: topic.trim(), level, deadline, minutes, timezone: zone });
+    const parsed = modeled.ok ? readModelPlan(parseModelJson(modeled.text), zone) : null;
     const plan: StudyPlan = parsed ?? {
       ...local,
       fallback: true,
@@ -148,7 +153,7 @@ export default function StudyPage() {
     setDone(nextDone);
     const progress = Math.round((nextDone.length / Math.max(1, lessons.length)) * 100);
     const expected = lessons.filter((lesson) => lesson.date < today).length;
-    const plan = nextDone.length < expected ? adaptPlan(goal.plan, nextDone.length, expected) : goal.plan;
+    const plan = nextDone.length < expected ? adaptPlan(goal.plan, nextDone.length, expected, zone) : goal.plan;
     await savePlan({ ...goal, progress, plan });
     const supabase = createClient();
     const cards = await supabase.from("study_cards").select("*").eq("goal_id", goal.id).lte("due", new Date().toISOString()).limit(1);
@@ -164,6 +169,25 @@ export default function StudyPage() {
       <h2 className="text-[18px] font-semibold">{goal?.topic}</h2>
       <p className="text-[14px] text-mute">{goal?.plan.diagnostic}</p>
       <p className="text-[14px]">Прогресс: {goal?.progress ?? 0}%</p>
+      {goal && (
+        <button
+          type="button"
+          className="text-[13px] text-mute"
+          data-testid="study-delete"
+          onClick={() => {
+            const previous = goal;
+            setDeleteError("");
+            setGoal(null);
+            void deleteStudyGoal(previous.id).catch(() => {
+              setGoal(previous);
+              setDeleteError(t(lang, "deleteFail"));
+            });
+          }}
+        >
+          Удалить цель
+        </button>
+      )}
+      {deleteError && <p className="text-[13px] text-[#ff7a6e]" data-testid="delete-error">{deleteError}</p>}
       {goal?.plan.modules.map((module) => (
         <div key={module.title}>
           <h3 className="text-[15px] font-medium">{module.title}</h3>
@@ -191,7 +215,8 @@ export default function StudyPage() {
           void updateChat(id, { title });
         }}
         onDeleteChat={(id) => {
-          void deleteChat(id).then(() => listChats().then(setChats));
+          setDeleteError("");
+          void deleteChat(id).then(() => listChats().then(setChats)).catch(() => setDeleteError(t(lang, "deleteFail")));
         }}
         onTogglePin={() => undefined}
         onDeleteBot={() => undefined}

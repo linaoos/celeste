@@ -27,7 +27,11 @@ export function parseModelJson(text: string): unknown {
   }
 }
 
-export function readModelPlan(value: unknown): StudyPlan | null {
+export function zonedDate(timeZone: string, now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function readModelPlan(value: unknown, timeZone = "UTC"): StudyPlan | null {
   if (!value || typeof value !== "object") return null;
   const plan = value as StudyPlan;
   if (typeof plan.diagnostic !== "string" || !Array.isArray(plan.modules) || plan.modules.length === 0) return null;
@@ -36,7 +40,7 @@ export function readModelPlan(value: unknown): StudyPlan | null {
     lessons: Array.isArray(module?.lessons) ? module.lessons.filter((lesson) => lesson && typeof lesson.title === "string").map((lesson, lessonIndex) => ({
       id: typeof lesson.id === "string" ? lesson.id : `lesson-${moduleIndex + 1}-${lessonIndex + 1}`,
       title: lesson.title,
-      date: typeof lesson.date === "string" ? lesson.date : new Date().toISOString().slice(0, 10),
+      date: typeof lesson.date === "string" ? lesson.date : zonedDate(timeZone),
       minutes: typeof lesson.minutes === "number" ? lesson.minutes : 30,
       summary: typeof lesson.summary === "string" ? lesson.summary : lesson.title,
       sources: Array.isArray(lesson.sources) ? lesson.sources.filter((source) => source && typeof source.url === "string") : [],
@@ -56,16 +60,20 @@ export const materialPrompt =
 export const practicePrompt =
   "После темы дай вопросы разной сложности. Для ошибки объясни, почему ответ неверный и какой верный.";
 
-function addDays(start: Date, days: number) {
-  const next = new Date(start);
-  next.setDate(next.getDate() + days);
-  return next.toISOString().slice(0, 10);
+function addDays(start: string, days: number) {
+  const [year, month, day] = start.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
-export function buildPlan(topic: string, level: string, deadline: string, minutes: number): StudyPlan {
-  const today = new Date();
-  const end = new Date(deadline + "T00:00:00");
-  const days = Math.max(1, Math.ceil((end.getTime() - today.getTime()) / 86400000));
+function daysUntil(from: string, to: string) {
+  const start = Date.parse(from + "T00:00:00Z");
+  const end = Date.parse(to + "T00:00:00Z");
+  return Math.max(1, Math.round((end - start) / 86400000));
+}
+
+export function buildPlan(topic: string, level: string, deadline: string, minutes: number, timeZone = "UTC", now = new Date()): StudyPlan {
+  const todayDate = zonedDate(timeZone, now);
+  const days = daysUntil(todayDate, deadline);
   const lessonMinutes = Math.max(10, Math.min(minutes, 40));
   const lessonsPerDay = Math.max(1, Math.floor(minutes / lessonMinutes));
   const total = Math.min(days * lessonsPerDay, 18);
@@ -83,7 +91,7 @@ export function buildPlan(topic: string, level: string, deadline: string, minute
     return {
       id: `lesson-${index + 1}`,
       title,
-      date: addDays(today, day),
+      date: addDays(todayDate, day),
       minutes: lessonMinutes,
       summary: `${level}: ${title}. Урок рассчитан на ${lessonMinutes} минут и ведёт к цели «${topic}» к ${deadline}.`,
       sources: [
@@ -115,12 +123,13 @@ export function buildPlan(topic: string, level: string, deadline: string, minute
   };
 }
 
-export function adaptPlan(plan: StudyPlan, done: number, expected: number): StudyPlan {
+export function adaptPlan(plan: StudyPlan, done: number, expected: number, timeZone = "UTC", now = new Date()): StudyPlan {
   if (done >= expected) return plan;
+  const todayDate = zonedDate(timeZone, now);
   const lessons = plan.modules.flatMap((module) => module.lessons);
   const shifted = lessons.map((lesson, index) => ({
     ...lesson,
-    date: index < done ? lesson.date : addDays(new Date(), index - done),
+    date: index < done ? lesson.date : addDays(todayDate, index - done),
   }));
   return {
     diagnostic: plan.diagnostic + " План сдвинут: часть уроков перенесена ближе.",

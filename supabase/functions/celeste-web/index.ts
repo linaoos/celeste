@@ -403,6 +403,8 @@ Deno.serve(async (req) => {
       const deadline = typeof b.deadline === "string" ? b.deadline.slice(0, 20) : "";
       const minutes = typeof b.minutes === "number" ? b.minutes : 30;
       const lesson = typeof b.lesson === "string" ? b.lesson.slice(0, 200) : "";
+      const zone = typeof b.timezone === "string" && b.timezone.length > 0 && b.timezone.length < 64 ? b.timezone : "UTC";
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
       if (!topic) return reply({}, 400);
       const instructions = kind === "materials"
         ? "Найди 2-3 качественных источника по теме, проверь что страница относится к теме, и верни JSON {summary, sources:[{title,url}]}. Пиши по-русски."
@@ -416,7 +418,7 @@ Deno.serve(async (req) => {
           model: env("CELESTE_MODEL") || "grok-4.3",
           store: false,
           instructions,
-          input: `Тема: ${topic}. Уровень: ${level}. Дедлайн: ${deadline}. Минут в день: ${minutes}. Урок: ${lesson}.`,
+          input: `Тема: ${topic}. Уровень: ${level}. Дедлайн: ${deadline}. Минут в день: ${minutes}. Урок: ${lesson}. Часовой пояс: ${zone}. Сегодня: ${today}. Даты уроков ставь в этом поясе.`,
           tools: kind === "materials" ? [{ type: "web_search" }] : [],
           max_output_tokens: 2200,
         }),
