@@ -70,7 +70,7 @@ export default function OnboardingPage() {
 
   function withSecond(list: Bot[]) {
     if (list.length >= 2) return list;
-    return [...list, { id: "b", name: "Мира", role: "Помощник", accent: mascotAccent.mira, mascot: "mira" as const, pinned: true }];
+    return [...list, { id: "b", name: "Мира", role: "Помощник", instruction: "Ты Мира. Помощник.", accent: mascotAccent.mira, mascot: "mira" as const, pinned: true }];
   }
 
   async function answer(value: string) {

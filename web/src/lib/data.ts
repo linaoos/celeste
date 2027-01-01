@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createClient } from "./supabase/client";
 import {
   defaultBots,
+  defaultInstruction,
   isMascotId,
   mascotAccent,
   mascotIds,
@@ -17,6 +18,7 @@ const colleagueSchema = z.object({
   id: z.string().optional(),
   name: z.string().optional(),
   role: z.string().optional(),
+  instruction: z.string().optional(),
   mascot: z.string().optional(),
   pinned: z.boolean().optional(),
   accent: z.string().optional(),
@@ -73,6 +75,7 @@ export function botsFromSettings(settings: SettingsView | null): Bot[] {
       id: String(row.id || (index === 0 ? "a" : `bot-${index}`)),
       name: String(row.name || (index === 0 ? "Селеста" : `Бот ${index + 1}`)).slice(0, 24),
       role: String(row.role || fallback[0].role).slice(0, 40),
+      instruction: String(row.instruction || defaultInstruction(String(row.name || "Бот"), String(row.role || fallback[0].role))).slice(0, 8000),
       accent: typeof row.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(row.accent) ? row.accent : mascotAccent[mascot],
       mascot,
       pinned: row && "pinned" in row ? row.pinned !== false : true,
@@ -86,6 +89,7 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     id: bot.id,
     name: bot.name,
     role: bot.role,
+    instruction: bot.instruction,
     mascot: bot.mascot,
     accent: bot.accent,
     pinned: bot.pinned,
@@ -344,6 +348,43 @@ export async function askCloudStream(
     }
   }
   return { status: response.status, text, image, question, routine, sources, steps, error: error || undefined };
+}
+
+export type BotMemory = {
+  id: string;
+  bot_id: string;
+  content: string;
+  updated_at: string;
+};
+
+export async function listBotMemories(botId: string): Promise<BotMemory[]> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("bot_memories")
+    .select("id, bot_id, content, updated_at")
+    .eq("bot_id", botId)
+    .order("updated_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as BotMemory[];
+}
+
+export async function saveBotMemory(botId: string, content: string, id?: string) {
+  const supabase = createClient();
+  const text = content.trim().slice(0, 500);
+  if (!text) return;
+  if (id) {
+    const { error } = await supabase.from("bot_memories").update({ content: text, updated_at: new Date().toISOString() }).eq("id", id);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await supabase.from("bot_memories").insert({ bot_id: botId, content: text });
+  if (error) throw error;
+}
+
+export async function deleteBotMemory(id: string) {
+  const supabase = createClient();
+  const { error } = await supabase.from("bot_memories").delete().eq("id", id);
+  if (error) throw error;
 }
 
 export async function askVoice(language: "ru" | "en") {

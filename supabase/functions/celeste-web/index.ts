@@ -59,7 +59,105 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    type: "function",
+    name: "save_memory",
+    description: "Save one durable fact about the user for this bot: a preference, name, constraint, or lasting detail. Do not save temporary chat.",
+    parameters: {
+      type: "object",
+      properties: { content: { type: "string" } },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
+    name: "update_memory",
+    description: "Replace an existing memory when a saved fact changed. Use the memory id from the prompt.",
+    parameters: {
+      type: "object",
+      properties: { id: { type: "string" }, content: { type: "string" } },
+      required: ["id", "content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
+    name: "forget_memory",
+    description: "Delete a saved memory when the user asks to forget it or the fact is no longer true.",
+    parameters: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
 ];
+
+type MemoryRow = { id: string; content: string };
+
+async function loadMemories(userId: string, botId: string) {
+  const service = secretKey();
+  const base = env("SUPABASE_URL");
+  if (!service || !base || !botId) return [] as MemoryRow[];
+  const response = await fetch(
+    `${base}/rest/v1/bot_memories?user_id=eq.${userId}&bot_id=eq.${encodeURIComponent(botId)}&select=id,content&order=updated_at.desc&limit=40`,
+    { headers: { Authorization: "Bearer " + service, apikey: service } },
+  );
+  if (!response.ok) return [] as MemoryRow[];
+  const rows = await response.json();
+  return Array.isArray(rows)
+    ? rows.filter((row: unknown): row is MemoryRow => !!row && typeof row === "object" && typeof (row as MemoryRow).id === "string" && typeof (row as MemoryRow).content === "string")
+    : [];
+}
+
+function relevantMemories(rows: MemoryRow[], query: string) {
+  const words = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3);
+  const scored = rows.map((row) => {
+    const text = row.content.toLowerCase();
+    const score = words.reduce((sum, word) => sum + (text.includes(word) ? 1 : 0), 0);
+    return { row, score };
+  });
+  const picked = scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 12).map((item) => item.row);
+  const rest = rows.filter((row) => !picked.some((item) => item.id === row.id)).slice(0, Math.max(0, 8 - picked.length));
+  return [...picked, ...rest].slice(0, 16);
+}
+
+async function writeMemory(userId: string, botId: string, name: string, args: Record<string, unknown>) {
+  const service = secretKey();
+  const base = env("SUPABASE_URL");
+  if (!service || !base || !botId) return "memory unavailable";
+  const headers = {
+    Authorization: "Bearer " + service,
+    apikey: service,
+    "Content-Type": "application/json",
+    Prefer: "return=representation",
+  };
+  const content = typeof args.content === "string" ? args.content.trim().slice(0, 500) : "";
+  const id = typeof args.id === "string" ? args.id : "";
+  if (name === "save_memory") {
+    if (content.length < 2) return "empty";
+    const response = await fetch(`${base}/rest/v1/bot_memories`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ user_id: userId, bot_id: botId, content }),
+    });
+    return response.ok ? "saved" : "save failed";
+  }
+  if (!id) return "missing id";
+  const filter = `${base}/rest/v1/bot_memories?id=eq.${encodeURIComponent(id)}&user_id=eq.${userId}&bot_id=eq.${encodeURIComponent(botId)}`;
+  if (name === "update_memory") {
+    if (content.length < 2) return "empty";
+    const response = await fetch(filter, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ content, updated_at: new Date().toISOString() }),
+    });
+    return response.ok ? "updated" : "update failed";
+  }
+  const response = await fetch(filter, { method: "DELETE", headers });
+  return response.ok ? "forgotten" : "forget failed";
+}
 
 function secretKey() {
   const legacy = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -163,6 +261,8 @@ Deno.serve(async (req) => {
     const lang = b.language === "en" ? "English" : "Russian";
     const mate = typeof b.colleague === "string" ? b.colleague.slice(0, 24) : "Celeste";
     const role = typeof b.role === "string" ? b.role.slice(0, 40) : "";
+    const botId = typeof b.bot_id === "string" ? b.bot_id.slice(0, 40) : "";
+    const instruction = typeof b.instruction === "string" ? b.instruction.trim().slice(0, 8000) : "";
     const input = typeof b.input === "string" ? b.input.slice(0, 16000) : "";
     if (!input) return reply({}, 400);
     // main and the current preview only read text deltas. Structured image and
@@ -175,6 +275,10 @@ Deno.serve(async (req) => {
       ? b.images.filter((item: unknown): item is string => typeof item === "string" && item.length > 0 && item.length < 400000).slice(0, 10)
       : [];
     if (!images.length && image) images.push(image);
+    const memories = relevantMemories(await loadMemories(String(user.id), botId), input);
+    const memoryBlock = memories.length
+      ? "Память этого бота:\n" + memories.map((row) => `- ${row.id}: ${row.content}`).join("\n")
+      : "Память этого бота пока пустая.";
     const payloadInput = images.length
       ? [{
         role: "user",
@@ -185,7 +289,26 @@ Deno.serve(async (req) => {
       }]
       : input;
 
-    const upstream = await fetch("https://api.grok.com/v1/responses", {
+    const instructions =
+      "Ты " + mate + ", агент в приложении Ybot. Роль: " + (role || "помощник") +
+      ". Отвечай целиком на языке пользователя: " + lang +
+      ". Не смешивай языки и не оставляй отдельные слова на другом языке. " +
+      "Пиши обычным текстом или Markdown. " +
+      (instruction ? "Инструкция бота, которой нужно следовать: " + instruction + " " : "") +
+      memoryBlock + " " +
+      "Если пользователь сообщает устойчивый факт о себе, сохрани его через save_memory и коротко скажи, что запомнила. Если факт изменился, вызови update_memory. Если просит забыть, вызови forget_memory. " +
+      "Если пользователь просит нарисовать картинку или сгенерировать изображение, вызови generate_image. Для картинки не используй HTML, CSS, SVG или ASCII. " +
+      "Если пользователь просит код, оформи его как файл: короткое имя, язык и полное содержимое в одном блоке Markdown. " +
+      "Если пользователь просит HTML-анимацию, CSS, canvas, SVG, JavaScript или небольшое React-демо, верни один блок ```html с полной рабочей страницей, которая запускается сразу. Для React подключи React с CDN внутри этой страницы. Не проси отдельную кнопку запуска и не отказывайся от HTML, когда просят анимацию или пример. " +
+      "Если пользователь прислал несколько изображений, учти каждое из них. " +
+      "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
+      "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
+      "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
+      "Если во вложении есть текст файла, опирайся на этот текст. " +
+      "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
+      "Не вызывай инструменты телефона.";
+
+    const callModel = (nextInput: unknown) => fetch("https://api.grok.com/v1/responses", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -195,22 +318,8 @@ Deno.serve(async (req) => {
         model: env("CELESTE_MODEL") || "grok-4.3",
         store: false,
         stream: true,
-        instructions:
-          "Ты " + mate + ", агент в приложении Ybot. Роль: " + (role || "помощник") +
-          ". Отвечай целиком на языке пользователя: " + lang +
-          ". Не смешивай языки и не оставляй отдельные слова на другом языке. " +
-          "Пиши обычным текстом или Markdown. " +
-          "Если пользователь просит нарисовать картинку или сгенерировать изображение, вызови generate_image. Для картинки не используй HTML, CSS, SVG или ASCII. " +
-          "Если пользователь просит код, оформи его как файл: короткое имя, язык и полное содержимое в одном блоке Markdown. " +
-          "Если пользователь просит HTML-анимацию, CSS, canvas, SVG, JavaScript или небольшое React-демо, верни один блок ```html с полной рабочей страницей, которая запускается сразу. Для React подключи React с CDN внутри этой страницы. Не проси отдельную кнопку запуска и не отказывайся от HTML, когда просят анимацию или пример. " +
-          "Если пользователь прислал несколько изображений, учти каждое из них. " +
-          "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
-          "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
-          "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
-          "Если во вложении есть текст файла, опирайся на этот текст. " +
-          "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
-          "Не вызывай инструменты телефона.",
-        input: payloadInput,
+        instructions,
+        input: nextInput,
         tools,
         tool_choice: "auto",
         parallel_tool_calls: false,
@@ -218,6 +327,8 @@ Deno.serve(async (req) => {
         max_output_tokens: 1800,
       }),
     });
+
+    let upstream = await callModel(payloadInput);
     if (!upstream.ok || !upstream.body) {
       return reply({ error: "upstream", status: upstream.status }, 502);
     }
@@ -226,11 +337,13 @@ Deno.serve(async (req) => {
     const decoder = new TextDecoder();
     const stream = new ReadableStream({
       async start(controller) {
-        const reader = upstream.body!.getReader();
+        let reader = upstream.body!.getReader();
         let buffer = "";
         let text = "";
         let callName = "";
         let callArgs = "";
+        let callId = "";
+        let roundInput: unknown = payloadInput;
         let completed: unknown = null;
         let searchStep = "";
         let wrote = false;
@@ -321,67 +434,91 @@ Deno.serve(async (req) => {
           return false;
         };
         try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const parts = buffer.split("\n");
-            buffer = parts.pop() ?? "";
-            for (const line of parts) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith("data:")) continue;
-              const payload = trimmed.slice(5).trim();
-              if (!payload || payload === "[DONE]") continue;
-              try {
-                const event = JSON.parse(payload);
-                const type = typeof event.type === "string" ? event.type : "";
-                if (type === "response.output_item.added" && event.item?.type === "function_call") {
-                  callName = typeof event.item.name === "string" ? event.item.name : callName;
-                  if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
-                }
-                if (type === "response.function_call_arguments.delta" && typeof event.delta === "string") {
-                  callArgs += event.delta;
-                }
-                if (type === "response.function_call_arguments.done") {
-                  if (typeof event.name === "string") callName = event.name;
-                  if (typeof event.arguments === "string") callArgs = event.arguments;
-                }
-                if (type === "response.output_item.done" && event.item?.type === "function_call") {
-                  if (typeof event.item.name === "string") callName = event.item.name;
-                  if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
-                }
-                if (type.includes("web_search") || event.item?.type === "web_search_call") {
-                  const action = event.item?.action || event.action || {};
-                  const reading = action.type === "open_page" || action.type === "find_in_page";
-                  const detail = typeof action.url === "string" ? action.url : typeof action.query === "string" ? action.query : "";
-                  if (!searchStep) {
-                    searchStep = reading ? "read" : "search";
-                    send({ status: reading ? "read" : "search", step: { id: "search", kind: searchStep, label: reading ? "read" : "search", detail, phase: "start" } });
+          for (let round = 0; round < 4; round += 1) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const parts = buffer.split("\n");
+              buffer = parts.pop() ?? "";
+              for (const line of parts) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith("data:")) continue;
+                const payload = trimmed.slice(5).trim();
+                if (!payload || payload === "[DONE]") continue;
+                try {
+                  const event = JSON.parse(payload);
+                  const type = typeof event.type === "string" ? event.type : "";
+                  if (type === "response.output_item.added" && event.item?.type === "function_call") {
+                    callName = typeof event.item.name === "string" ? event.item.name : callName;
+                    if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
+                    if (typeof event.item.call_id === "string") callId = event.item.call_id;
                   }
-                }
-                if (event.response && typeof event.response === "object") completed = event.response;
-                else if (Array.isArray(event.citations) || Array.isArray(event.output)) completed = event;
-                const delta = event.delta ?? "";
-                if (
-                  typeof delta === "string" &&
-                  delta &&
-                  (type === "response.output_text.delta" || type === "response.text.delta" || !type)
-                ) {
-                  if (searchStep) {
-                    send({ step: { id: "search", kind: searchStep, label: searchStep, phase: "end", durationMs: Date.now() - stepStarted } });
-                    searchStep = "";
+                  if (type === "response.function_call_arguments.delta" && typeof event.delta === "string") {
+                    callArgs += event.delta;
                   }
-                  if (!wrote) {
-                    wrote = true;
-                    send({ status: "write" });
+                  if (type === "response.function_call_arguments.done") {
+                    if (typeof event.name === "string") callName = event.name;
+                    if (typeof event.arguments === "string") callArgs = event.arguments;
+                    if (typeof event.call_id === "string") callId = event.call_id;
                   }
-                  text += delta;
-                  send({ delta });
+                  if (type === "response.output_item.done" && event.item?.type === "function_call") {
+                    if (typeof event.item.name === "string") callName = event.item.name;
+                    if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
+                    if (typeof event.item.call_id === "string") callId = event.item.call_id;
+                  }
+                  if (type.includes("web_search") || event.item?.type === "web_search_call") {
+                    const action = event.item?.action || event.action || {};
+                    const reading = action.type === "open_page" || action.type === "find_in_page";
+                    const detail = typeof action.url === "string" ? action.url : typeof action.query === "string" ? action.query : "";
+                    if (!searchStep) {
+                      searchStep = reading ? "read" : "search";
+                      send({ status: reading ? "read" : "search", step: { id: "search", kind: searchStep, label: reading ? "read" : "search", detail, phase: "start" } });
+                    }
+                  }
+                  if (event.response && typeof event.response === "object") completed = event.response;
+                  else if (Array.isArray(event.citations) || Array.isArray(event.output)) completed = event;
+                  const delta = event.delta ?? "";
+                  if (
+                    typeof delta === "string" &&
+                    delta &&
+                    (type === "response.output_text.delta" || type === "response.text.delta" || !type)
+                  ) {
+                    if (searchStep) {
+                      send({ step: { id: "search", kind: searchStep, label: searchStep, phase: "end", durationMs: Date.now() - stepStarted } });
+                      searchStep = "";
+                    }
+                    if (!wrote) {
+                      wrote = true;
+                      send({ status: "write" });
+                    }
+                    text += delta;
+                    send({ delta });
+                  }
+                } catch {
+                  // Ignore malformed upstream chunks.
                 }
-              } catch {
-                // Ignore malformed upstream chunks.
               }
             }
+            if (callName === "save_memory" || callName === "update_memory" || callName === "forget_memory") {
+              const result = await writeMemory(String(user.id), botId, callName, parseArgs(callArgs));
+              const base = Array.isArray(roundInput) ? roundInput : [{ role: "user", content: String(roundInput) }];
+              const id = callId || crypto.randomUUID();
+              roundInput = [
+                ...base,
+                { type: "function_call", call_id: id, name: callName, arguments: callArgs || "{}" },
+                { type: "function_call_output", call_id: id, output: result },
+              ];
+              callName = "";
+              callArgs = "";
+              callId = "";
+              buffer = "";
+              const next = await callModel(roundInput);
+              if (!next.ok || !next.body) break;
+              reader = next.body.getReader();
+              continue;
+            }
+            break;
           }
           const handled = await finishTool();
           const clean = stripCitationMarkers(text);

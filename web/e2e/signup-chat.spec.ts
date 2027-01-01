@@ -229,3 +229,33 @@ test("composer keeps ten attachments and the sidebar scrolls", async ({ page }) 
   const overflow = await scroller.evaluate((node) => getComputedStyle(node).overflowY);
   expect(overflow === "auto" || overflow === "scroll").toBeTruthy();
 });
+
+test("a new bot keeps a long instruction and memory facts can be edited", async ({ page }) => {
+  await signUp(page);
+  await page.getByRole("button", { name: "Пропустить" }).click();
+  await page.waitForURL(/\/chat/);
+  await page.getByLabel("Меню").click();
+  await page.getByRole("button", { name: "Добавить бота" }).click();
+  await page.getByRole("button", { name: "Редактор" }).click();
+  await page.getByTestId("save-bot").click();
+  await expect(page.getByTestId("bot-pill")).toContainText("Мира");
+  await page.getByRole("button", { name: "more" }).click();
+  await page.getByTestId("bot-instruction-input").fill("Редактируй тексты коротко. Это длинная инструкция без лимита в сорок символов.");
+  await page.getByTestId("save-bot").click();
+  await page.waitForTimeout(800);
+  await page.reload();
+  await page.getByLabel("Меню").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Мира" }).click();
+  await page.getByRole("button", { name: "more" }).click();
+  await expect(page.getByTestId("bot-instruction-input")).toHaveValue(/сорок символов/);
+  await page.getByTestId("open-memory").click();
+  await page.getByTestId("memory-draft").fill("Любимый чай — улун");
+  await page.getByTestId("memory-save").click();
+  await expect(page.getByTestId("memory-item")).toContainText("улун");
+  await page.getByRole("button", { name: "Изменить" }).click();
+  await page.getByTestId("memory-draft").fill("Любимый чай — улун, без сахара");
+  await page.getByTestId("memory-save").click();
+  await expect(page.getByTestId("memory-item")).toContainText("без сахара");
+  await page.getByRole("button", { name: "Удалить" }).click();
+  await expect(page.getByText("Пока нет сохранённых фактов.")).toBeVisible();
+});
