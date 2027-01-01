@@ -85,7 +85,8 @@ function MemoryScreen() {
                 <button
                   type="button"
                   onClick={() => {
-                    void deleteBotMemory(row.id).then(() => reload(botId));
+                    setError("");
+                    void deleteBotMemory(row.id).then(() => reload(botId)).catch(() => setError(t(lang, "deleteFail")));
                   }}
                 >
                   {t(lang, "delete")}

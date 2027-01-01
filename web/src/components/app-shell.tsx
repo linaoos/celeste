@@ -577,9 +577,19 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
 
   async function removeBot(id: string) {
     if (bots.length < 2) return;
+    const previous = bots;
     const updated = bots.filter((item) => item.id !== id);
+    setDeleteError("");
     setBots(updated);
-    if (!preview) await saveBots(updated);
+    if (!preview) {
+      try {
+        await saveBots(updated);
+      } catch {
+        setBots(previous);
+        setDeleteError(t(lang, "deleteFail"));
+        return;
+      }
+    }
     if (activeBot === id) await openBot(updated[0].id, updated);
   }
 

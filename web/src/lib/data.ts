@@ -95,9 +95,12 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     pinned: bot.pinned,
     notifications: true,
   }));
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user) return;
-  await supabase.from("settings").update({ colleagues, ...extra }).eq("user_id", userData.user.id);
+  const sessionClient = await requireSession();
+  const { data: userData } = await sessionClient.auth.getUser();
+  if (!userData.user) throw new Error("auth");
+  const { data, error } = await sessionClient.from("settings").update({ colleagues, ...extra }).eq("user_id", userData.user.id).select("user_id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("missing");
 }
 
 export async function listChats(): Promise<ChatRow[]> {
@@ -382,9 +385,10 @@ export async function saveBotMemory(botId: string, content: string, id?: string)
 }
 
 export async function deleteBotMemory(id: string) {
-  const supabase = createClient();
-  const { error } = await supabase.from("bot_memories").delete().eq("id", id);
+  const supabase = await requireSession();
+  const { data, error } = await supabase.from("bot_memories").delete().eq("id", id).select("id");
   if (error) throw error;
+  if (!data?.length) throw new Error("missing");
 }
 
 export async function askVoice(language: "ru" | "en") {
