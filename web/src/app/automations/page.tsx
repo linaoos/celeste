@@ -209,7 +209,8 @@ export default function AutomationsPage() {
               <p className="mt-2 whitespace-pre-wrap text-[15px]">{routine.instruction}</p>
               <p className="mt-2 text-[14px] text-mute">{describeSchedule(routine.schedule, lang)}</p>
               <p className="mt-1 text-[14px]" data-testid="routine-next">
-                {t(lang, "nextRun")}: {readyDates ? formatInZone(routine.next_run_at, zone, lang) : "—"}
+                {t(lang, "nextRun")}: {readyDates ? formatInZone(routine.next_run_at, routine.timezone || zone, lang) : "—"}
+                {routine.timezone ? ` · ${routine.timezone}` : ""}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" data-testid="routine-test" onClick={() => void testRoutine(routine.id).then(reload)} className="rounded-full bg-white px-3 py-1.5 text-[13px] text-black">

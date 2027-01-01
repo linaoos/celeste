@@ -601,6 +601,19 @@ Deno.serve(async (req) => {
       return reply({ processed: 1, status });
     } catch (error) {
       const message = localizeRunError(error instanceof Error ? error.message : "failed");
+      const failedRuns = await select<Array<{ user_id: string; routine_id: string }>>("routine_runs?id=eq." + job.message.run_id + "&select=user_id,routine_id");
+      const failedRun = failedRuns[0];
+      if (failedRun) {
+        const failedRoutines = await select<RoutineRow[]>("routines?id=eq." + failedRun.routine_id + "&select=*");
+        const failedRoutine = failedRoutines[0];
+        if (failedRoutine) {
+          const chatId = await ensureChat(failedRoutine);
+          await postMessage(failedRun.user_id, chatId, "assistant", "text", message, {
+            routine_id: failedRoutine.id,
+            routine_run_id: job.message.run_id,
+          });
+        }
+      }
       await patch("routine_runs?id=eq." + job.message.run_id, {
         status: "failed",
         finished_at: new Date().toISOString(),

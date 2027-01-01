@@ -92,6 +92,23 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    type: "function",
+    name: "schedule_routine",
+    description:
+      "Save a reminder or follow-up for this user. Use ONCE:YYYY-MM-DDTHH:MM in the user's timezone for a one-off reminder such as tomorrow at 9. Use a 5-field cron for repeats. Minimum interval is 15 minutes. At most 10 active routines and 30 runs a day.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        instruction: { type: "string" },
+        schedule: { type: "string" },
+        timezone: { type: "string" },
+      },
+      required: ["name", "instruction", "schedule", "timezone"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 type MemoryRow = { id: string; content: string };
@@ -303,7 +320,7 @@ Deno.serve(async (req) => {
       "Если пользователь прислал несколько изображений, учти каждое из них. " +
       "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
       "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
-      "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
+      "Если пользователь просит регулярную задачу, сводку или напоминание, вызови schedule_routine и сохрани его. Для разового напоминания вроде «завтра в 9» передай schedule вида ONCE:YYYY-MM-DDTHH:MM. Для повтора передай cron. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
       "Если во вложении есть текст файла, опирайся на этот текст. " +
       "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
       "Не вызывай инструменты телефона.";
@@ -407,6 +424,40 @@ Deno.serve(async (req) => {
               const other = lang === "English" ? "Other" : "Другое";
               const listed = options.includes(other) ? options : [...options, other];
               const plain = [question.slice(0, 240), ...listed.map((option, index) => `${index + 1}. ${option}`)].join("\n");
+              send({ delta: plain });
+              text = plain;
+              return true;
+            }
+          }
+          if (callName === "schedule_routine") {
+            const name = typeof args.name === "string" ? args.name.trim().slice(0, 120) : "";
+            const instructionText = typeof args.instruction === "string" ? args.instruction.trim().slice(0, 4000) : "";
+            const schedule = typeof args.schedule === "string" ? args.schedule.trim().slice(0, 200) : "";
+            const zone = typeof args.timezone === "string" && args.timezone.trim() ? args.timezone.trim().slice(0, 64) : timezone;
+            const service = secretKey();
+            const base = env("SUPABASE_URL");
+            if (name && instructionText && schedule && service && base && botId) {
+              const saved = await fetch(`${base}/rest/v1/routines`, {
+                method: "POST",
+                headers: {
+                  Authorization: "Bearer " + service,
+                  apikey: service,
+                  "Content-Type": "application/json",
+                  Prefer: "return=representation",
+                },
+                body: JSON.stringify({
+                  user_id: user.id,
+                  bot_id: botId,
+                  name,
+                  instruction: instructionText,
+                  schedule,
+                  timezone: zone,
+                  enabled: true,
+                }),
+              });
+              const plain = saved.ok
+                ? (lang === "English" ? `Saved "${name}".` : `Сохранила «${name}».`)
+                : (lang === "English" ? "Could not save the reminder." : "Не получилось сохранить напоминание.");
               send({ delta: plain });
               text = plain;
               return true;
