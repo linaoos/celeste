@@ -82,6 +82,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const [lightbox, setLightbox] = useState("");
   const [sheet, setSheet] = useState<"add" | "edit" | null>(null);
   const [status, setStatus] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const [workState, setWorkState] = useState<WorkState>("thinking");
   const [liveSteps, setLiveSteps] = useState<WorkStep[]>([]);
   const notifyAt = useRef(0);
@@ -730,12 +731,22 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           if (!preview) void updateChat(id, { title });
         }}
         onDeleteChat={(id) => {
+          const previousChats = chats;
+          const previousActive = activeChat;
+          const previousMessages = messages;
+          setDeleteError("");
           setChats(chats.filter((item) => item.id !== id));
           if (activeChat === id) {
             setActiveChat(null);
             setMessages([]);
           }
-          if (!preview) void deleteChat(id);
+          if (preview) return;
+          void deleteChat(id).catch(() => {
+            setChats(previousChats);
+            setActiveChat(previousActive);
+            setMessages(previousMessages);
+            setDeleteError(t(lang, "deleteFail"));
+          });
         }}
         onPickChat={(id) => {
           const chat = chats.find((item) => item.id === id);
@@ -787,6 +798,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           </button>
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
+        {deleteError && <p className="px-4 text-center text-[13px] text-[#ff7a6e]" data-testid="delete-error">{deleteError}</p>}
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
           {visible.filter((item) => !(question && item.kind === "question" && item.content === question.title)).map((item) => (
             item.kind === "approval" ? (

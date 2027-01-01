@@ -118,9 +118,20 @@ export async function updateChat(id: string, patch: Partial<Pick<ChatRow, "title
   await supabase.from("web_chats").update(patch).eq("id", id);
 }
 
-export async function deleteChat(id: string) {
+async function requireSession() {
   const supabase = createClient();
-  await supabase.from("web_chats").delete().eq("id", id);
+  const current = await supabase.auth.getSession();
+  if (current.data.session) return supabase;
+  const refreshed = await supabase.auth.refreshSession();
+  if (!refreshed.data.session) throw new Error("auth");
+  return supabase;
+}
+
+export async function deleteChat(id: string) {
+  const supabase = await requireSession();
+  const { data, error } = await supabase.from("web_chats").delete().eq("id", id).select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("missing");
 }
 
 export async function signStoredFile(path: string) {
@@ -204,8 +215,9 @@ export async function updateMessage(id: string, content: string, payload?: Recor
 
 export async function deleteMessages(ids: string[]) {
   if (!ids.length) return;
-  const supabase = createClient();
-  await supabase.from("web_messages").delete().in("id", ids);
+  const supabase = await requireSession();
+  const { error } = await supabase.from("web_messages").delete().in("id", ids);
+  if (error) throw error;
 }
 
 export async function askCloud(body: Record<string, unknown>, signal?: AbortSignal) {
