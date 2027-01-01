@@ -1,0 +1,137 @@
+"use client";
+
+import { Mic, Plus, AudioLines } from "lucide-react";
+import { useRef, useState } from "react";
+import { t, type Lang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+export function Composer({
+  lang,
+  placeholder,
+  accent,
+  disabled,
+  onSend,
+  onAttach,
+  onMic,
+  onVoice,
+}: {
+  lang: Lang;
+  placeholder: string;
+  accent: string;
+  disabled?: boolean;
+  onSend: (text: string, file?: File) => void;
+  onAttach: (file: File) => void;
+  onMic: () => void;
+  onVoice: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [sheet, setSheet] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const mediaRef = useRef<HTMLInputElement>(null);
+
+  function submit() {
+    const value = text.trim();
+    if (!value || disabled) return;
+    onSend(value);
+    setText("");
+  }
+
+  return (
+    <div className="relative mx-auto w-full max-w-3xl px-3 pb-3 pt-2">
+      {sheet && (
+        <div className="absolute bottom-[76px] left-3 z-20 w-[240px] overflow-hidden rounded-2xl bg-[#2a2a2c] shadow-xl">
+          <SheetRow color="#30d158" label={t(lang, "photoVideo")} onClick={() => mediaRef.current?.click()} />
+          <SheetRow color="#8e8e93" label={t(lang, "takePhoto")} onClick={() => cameraRef.current?.click()} />
+          <SheetRow color="#0a84ff" label={t(lang, "chooseFile")} onClick={() => fileRef.current?.click()} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 rounded-full bg-panel px-2 py-1.5">
+        <button
+          type="button"
+          onClick={() => setSheet((v) => !v)}
+          className="grid h-10 w-10 place-items-center rounded-full text-white"
+          aria-label={t(lang, "attach")}
+        >
+          <Plus size={22} />
+        </button>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          placeholder={placeholder}
+          className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-mute"
+        />
+        <button type="button" onClick={onMic} className="grid h-10 w-10 place-items-center text-white" aria-label="mic">
+          <Mic size={20} />
+        </button>
+        <button
+          type="button"
+          onClick={text.trim() ? submit : onVoice}
+          className="grid h-10 w-10 place-items-center rounded-full text-white"
+          style={{ background: accent }}
+          aria-label={t(lang, "send")}
+        >
+          {text.trim() ? "↑" : <AudioLines size={18} />}
+        </button>
+      </div>
+      <input
+        ref={mediaRef}
+        type="file"
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onAttach(file);
+          setSheet(false);
+        }}
+      />
+      <input
+        ref={cameraRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onAttach(file);
+          setSheet(false);
+        }}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onAttach(file);
+          setSheet(false);
+        }}
+      />
+    </div>
+  );
+}
+
+function SheetRow({
+  color,
+  label,
+  onClick,
+}: {
+  color: string;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" onClick={onClick} className={cn("flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-white/5")}>
+      <span className="grid h-8 w-8 place-items-center rounded-full text-white" style={{ background: color }}>
+        ●
+      </span>
+      <span>{label}</span>
+    </button>
+  );
+}
