@@ -1,11 +1,11 @@
-export type BotId = "a" | "b";
+export type BotId = string;
 
 export type Bot = {
   id: BotId;
   name: string;
   role: string;
   accent: string;
-  shape: "star" | "kite" | "drop" | "hex";
+  icon: "sparkles" | "star" | "moon" | "heart" | "zap" | "leaf";
   pinned: boolean;
 };
 
@@ -34,6 +34,13 @@ export type Question = {
 };
 
 export const defaultBots = (): Bot[] => [
-  { id: "a", name: "Ybot", role: "Помощник", accent: "#3d7eff", shape: "star", pinned: true },
-  { id: "b", name: "Напарник", role: "Помощник", accent: "#ff4fa3", shape: "kite", pinned: true },
+  { id: "a", name: "Celeste", role: "Помощник", accent: "#3aa0ff", icon: "sparkles", pinned: true },
+];
+
+export const extraBotPalette: Array<Pick<Bot, "accent" | "icon">> = [
+  { accent: "#ff4fa3", icon: "heart" },
+  { accent: "#30d158", icon: "leaf" },
+  { accent: "#ffd60a", icon: "star" },
+  { accent: "#bf5af2", icon: "moon" },
+  { accent: "#ff9f0a", icon: "zap" },
 ];

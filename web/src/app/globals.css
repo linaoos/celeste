@@ -39,13 +39,18 @@ body {
 @keyframes floaty {
   0%,
   100% {
-    transform: translateY(0) rotate(0deg);
+    transform: translateY(0) rotate(-4deg);
   }
   50% {
-    transform: translateY(-10px) rotate(4deg);
+    transform: translateY(-12px) rotate(6deg);
   }
 }
 
 .floaty {
   animation: floaty 5.5s ease-in-out infinite;
+}
+
+.hljs {
+  background: transparent !important;
+  padding: 0 !important;
 }

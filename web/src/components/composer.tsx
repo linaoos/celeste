@@ -1,6 +1,6 @@
 "use client";
 
-import { Mic, Plus, AudioLines } from "lucide-react";
+import { AudioLines, Camera, File, Image as ImageIcon, Mic, Plus, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -10,19 +10,25 @@ export function Composer({
   placeholder,
   accent,
   disabled,
+  busy,
+  pendingFile,
   onSend,
   onAttach,
   onMic,
   onVoice,
+  onStop,
 }: {
   lang: Lang;
   placeholder: string;
   accent: string;
   disabled?: boolean;
+  busy?: boolean;
+  pendingFile?: File | null;
   onSend: (text: string, file?: File) => void;
   onAttach: (file: File) => void;
   onMic: () => void;
   onVoice: () => void;
+  onStop?: () => void;
 }) {
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState(false);
@@ -33,17 +39,20 @@ export function Composer({
   function submit() {
     const value = text.trim();
     if (!value || disabled) return;
-    onSend(value);
+    onSend(value, pendingFile ?? undefined);
     setText("");
   }
 
   return (
     <div className="relative mx-auto w-full max-w-3xl px-3 pb-3 pt-2">
+      {pendingFile && (
+        <div className="mb-2 rounded-2xl bg-panel px-3 py-2 text-[13px] text-mute">{pendingFile.name}</div>
+      )}
       {sheet && (
         <div className="absolute bottom-[76px] left-3 z-20 w-[240px] overflow-hidden rounded-2xl bg-[#2a2a2c] shadow-xl">
-          <SheetRow color="#30d158" label={t(lang, "photoVideo")} onClick={() => mediaRef.current?.click()} />
-          <SheetRow color="#8e8e93" label={t(lang, "takePhoto")} onClick={() => cameraRef.current?.click()} />
-          <SheetRow color="#0a84ff" label={t(lang, "chooseFile")} onClick={() => fileRef.current?.click()} />
+          <SheetRow color="#30d158" icon={<ImageIcon size={16} />} label={t(lang, "photoVideo")} onClick={() => mediaRef.current?.click()} />
+          <SheetRow color="#8e8e93" icon={<Camera size={16} />} label={t(lang, "takePhoto")} onClick={() => cameraRef.current?.click()} />
+          <SheetRow color="#0a84ff" icon={<File size={16} />} label={t(lang, "chooseFile")} onClick={() => fileRef.current?.click()} />
         </div>
       )}
       <div className="flex items-center gap-2 rounded-full bg-panel px-2 py-1.5">
@@ -72,12 +81,12 @@ export function Composer({
         </button>
         <button
           type="button"
-          onClick={text.trim() ? submit : onVoice}
+          onClick={busy ? onStop : text.trim() ? submit : onVoice}
           className="grid h-10 w-10 place-items-center rounded-full text-white"
           style={{ background: accent }}
-          aria-label={t(lang, "send")}
+          aria-label={busy ? t(lang, "stop") : t(lang, "send")}
         >
-          {text.trim() ? "↑" : <AudioLines size={18} />}
+          {busy ? <Square size={14} fill="currentColor" /> : text.trim() ? "↑" : <AudioLines size={18} />}
         </button>
       </div>
       <input
@@ -119,17 +128,19 @@ export function Composer({
 
 function SheetRow({
   color,
+  icon,
   label,
   onClick,
 }: {
   color: string;
+  icon: React.ReactNode;
   label: string;
   onClick: () => void;
 }) {
   return (
     <button type="button" onClick={onClick} className={cn("flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-white/5")}>
       <span className="grid h-8 w-8 place-items-center rounded-full text-white" style={{ background: color }}>
-        ●
+        {icon}
       </span>
       <span>{label}</span>
     </button>

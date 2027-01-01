@@ -14,11 +14,11 @@ export default function OnboardingPage() {
   const router = useRouter();
   const [bots, setBots] = useState<Bot[]>(defaultBots());
   const [step, setStep] = useState(0);
-  const bot = bots[step < 2 ? 0 : 1];
+  const bot = bots[step < 2 ? 0 : 1] ?? bots[0];
 
   const question = useMemo(() => {
     if (step === 0) {
-      return { title: t(lang, "nameAsk"), options: ["Ари", "Киви", "Ybot", t(lang, "other")], allowOther: true };
+      return { title: t(lang, "nameAsk"), options: ["Celeste", "Ари", "Киви", t(lang, "other")], allowOther: true };
     }
     if (step === 1) {
       return {
@@ -49,8 +49,11 @@ export default function OnboardingPage() {
     const next = bots.map((item) => ({ ...item }));
     if (step === 0) next[0].name = value;
     if (step === 1) next[0].role = value;
-    if (step === 2) next[1].name = value;
-    if (step === 3) next[1].role = value;
+    if (step === 1 && next.length < 2) {
+      next.push({ id: "b", name: "Напарник", role: "Помощник", accent: "#ff4fa3", icon: "heart", pinned: true });
+    }
+    if (step === 2 && next[1]) next[1].name = value;
+    if (step === 3 && next[1]) next[1].role = value;
     setBots(next);
     if (step === 3) await finish(next);
     else setStep(step + 1);
@@ -76,7 +79,7 @@ export default function OnboardingPage() {
       <div className="mt-5">
         <QuestionCard lang={lang} question={question} onPick={(value) => void answer(value)} />
       </div>
-      {step === 0 && bots[0].name !== "Ybot" && (
+      {step === 0 && bots[0].name !== "Celeste" && (
         <p className="mt-4 text-[17px]">{t(lang, "niceToMeet", { name: bots[0].name })}</p>
       )}
       <div className="mt-auto">
@@ -86,8 +89,11 @@ export default function OnboardingPage() {
           accent={bot.accent}
           onSend={(text) => {
             const next = bots.map((item) => ({ ...item }));
-            if (step === 0 || step === 2) next[step === 0 ? 0 : 1].name = text.slice(0, 24);
-            if (step === 1 || step === 3) next[step === 1 ? 0 : 1].role = text.slice(0, 40);
+            if (step === 1 && next.length < 2) {
+              next.push({ id: "b", name: "Напарник", role: "Помощник", accent: "#ff4fa3", icon: "heart", pinned: true });
+            }
+            if ((step === 0 || step === 2) && next[step === 0 ? 0 : 1]) next[step === 0 ? 0 : 1].name = text.slice(0, 24);
+            if ((step === 1 || step === 3) && next[step === 1 ? 0 : 1]) next[step === 1 ? 0 : 1].role = text.slice(0, 40);
             setBots(next);
             if (step === 3) void finish(next);
             else setStep(step + 1);

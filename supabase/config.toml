@@ -6,3 +6,5 @@ enable_confirmations = false
 verify_jwt = false
 [functions.celeste-chat]
 verify_jwt = false
+[functions.celeste-web]
+verify_jwt = false

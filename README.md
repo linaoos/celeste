@@ -5,7 +5,7 @@
 ## Как устроен проект
 
 - **android/app/src/main/java/kz/celeste/**: ui (Compose и Canvas), service (microphone foreground service), voice (Porcupine, OkHttp, AudioRecord/AudioTrack), data (Auth, PostgREST, TextBackend), agent (оркестрация), tools (политика), accessibility (дерево активного окна).
-- **web/**: Next.js клиент. Вход по email через тот же Supabase, чат через `celeste-chat`, голос через `celeste-voice`. Браузер не вызывает Edge Functions напрямую: маршруты `/api/chat` и `/api/voice` проксируют запрос и сохраняют проверку владельца. Исследование стека: `web/RESEARCH.md`.
+- **web/**: Next.js клиент продукта Ybot. Агент по умолчанию — Celeste, его можно переименовать и добавить других ботов. Вход по email через тот же Supabase, чат через `celeste-chat`, голос через `celeste-voice`. Браузер не вызывает Edge Functions напрямую: маршруты `/api/chat` и `/api/voice` проксируют запрос и сохраняют проверку владельца. Исследование стека: `web/RESEARCH.md`.
 - **supabase/migrations/**: profiles, settings, blocked_apps, task_history, cards, memories, web_chats, web_messages, web_automations, web_projects. RLS по auth.uid(), регистрационный триггер. История хранит команды и результаты, а не полные дампы экрана. Логи Celeste содержат имена инструментов без аргументов.
 - **supabase/functions/**: celeste-voice выдаёт временный токен на 60 секунд для открытия соединения. Телефон соединяется напрямую с wss://api.grok.com/v1/realtime?model=grok-voice-latest. Ключ сервера на телефон не передаётся. Первое событие session.update, аудио только после session.updated. PCM16 mono 24 kHz, server_vad, голос celeste, резервный eve при ошибке выбора голоса. celeste-chat вызывает Responses API и серверный web_search. Модель по умолчанию grok-4.3, переопределение CELESTE_MODEL.
 - **Проверка личности**: verify_jwt=false отключает только старую проверку шлюза. Обе функции сами отправляют Bearer в Supabase Auth /auth/v1/user и сравнивают полученный UUID с CELESTE_OWNER_ID. Без совпадения расходовать баланс нельзя. Никогда не удаляйте эту проверку. Для публичного сервиса нужны отдельные лимиты расходов и запросов.
@@ -30,7 +30,7 @@ supabase functions deploy celeste-chat
 
 ## Веб-клиент
 
-1. Примените новые миграции, включая `web_chats`, `web_messages`, `web_automations` и `web_projects`. Не правьте уже применённые файлы.
+1. Примените новые миграции, включая `web_chats`, `web_messages`, `web_automations`, `web_projects` и расширение `bot_id`. Не правьте уже применённые файлы.
 2. В каталоге `web/` скопируйте `.env.example` в `.env.local` и укажите `NEXT_PUBLIC_SUPABASE_URL` и публичный `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Секретный ключ и `GROK_API_KEY` в веб не кладите.
 3. Выполните `npm install`, затем `npm run dev`. Сборка: `npm run build`, проверка: `npm run lint` и `npm run typecheck`.
 4. Откройте `http://localhost:3000`. Экран приветствия, вход и регистрация доступны без сессии. После входа откроется чат. Если `settings.onboarded` ложно, сначала покажется карточка с именем помощника.

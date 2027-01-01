@@ -31,9 +31,10 @@ This note records the products and repositories reviewed, then the stack chosen 
 ## What was not chosen
 
 - SvelteKit (Open WebUI) would split the repo across two frontend languages.
+- Vue 3 / Nuxt + lucide-vue-next was considered after the owner named Lucide. The web client was already implemented and committed on Next.js + React, so the Vue rewrite was skipped. Icons use **lucide-react**, the React package of the same Lucide set.
 - assistant-ui / AI SDK `useChat` expect a streaming UI message protocol the current Edge Function does not speak.
 - A new model gateway would duplicate `celeste-chat` and risk moving the Grok key into the web app.
 
 ## Brand constraint
 
-Layout, spacing, dark theme, question cards, drawer, and composer follow the reference assistant UX. Name, logo, mascots, icons, and marketing copy are original to Celeste / Ybot.
+The product name is **Ybot**. **Celeste** is the default agent a free user gets on signup and can rename. Layout, spacing, dark theme, question cards, drawer, and composer follow the reference assistant UX. The official mark is the glowing blue Y on a dark rounded square, recreated as SVG. Welcome decorations are original Lucide-icon blobs, not copied mascot art.
