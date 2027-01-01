@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Clock3, Folder, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
+import { BookOpen, Clock3, Folder, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
@@ -18,19 +18,27 @@ export function Sidebar({
   onAddBot,
   onRenameChat,
   onDeleteChat,
+  onTogglePin,
+  onDeleteBot,
 }: {
   onNewChat: () => void;
   onPickBot: (id: string) => void;
   onPickChat: (id: string) => void;
   onAddBot: () => void;
-  onRenameChat: (id: string) => void;
+  onRenameChat: (id: string, title: string) => void;
   onDeleteChat: (id: string) => void;
+  onTogglePin: (id: string) => void;
+  onDeleteBot: (id: string) => void;
 }) {
   const router = useRouter();
   const { lang, bots, chats, drawer, setDrawer, preview } = useApp();
   const [query, setQuery] = useState("");
   const [email, setEmail] = useState("");
+  const [confirm, setConfirm] = useState<{ kind: "chat" | "bot"; id: string } | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
   const pinned = bots.filter((bot) => bot.pinned);
+  const unpinned = bots.filter((bot) => !bot.pinned);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return chats;
@@ -80,33 +88,83 @@ export function Sidebar({
       <div className="mt-6 text-[22px] font-semibold">{t(lang, "pinned")}</div>
       <div className="mt-2 flex flex-col gap-2">
         {pinned.map((bot) => (
-          <button
-            key={bot.id}
-            type="button"
-            onClick={() => onPickBot(bot.id)}
-            className="flex items-center gap-3 rounded-[22px] bg-panel px-3 py-3 text-left"
-          >
-            <Mascot bot={bot} size={36} />
-            <span className="text-[18px] font-medium">{bot.name}</span>
-          </button>
+          <div key={bot.id} className="flex items-center gap-1 rounded-[22px] bg-panel px-2 py-2">
+            <button type="button" onClick={() => onPickBot(bot.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+              <Mascot bot={bot} size={36} />
+              <span className="truncate text-[18px] font-medium">{bot.name}</span>
+            </button>
+            <button type="button" onClick={() => onTogglePin(bot.id)} className="p-2 text-mute" aria-label={t(lang, "unpinBot")}>
+              <PinOff size={15} />
+            </button>
+            {bots.length > 1 && (
+              <button type="button" onClick={() => setConfirm({ kind: "bot", id: bot.id })} className="p-2 text-mute" aria-label={t(lang, "deleteBot")}>
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
         ))}
       </div>
+      {unpinned.length > 0 && (
+        <>
+          <div className="mt-5 text-[13px] uppercase tracking-wide text-mute">{t(lang, "unpinned")}</div>
+          <div className="mt-2 flex flex-col gap-2">
+            {unpinned.map((bot) => (
+              <div key={bot.id} className="flex items-center gap-1 rounded-[22px] px-2 py-2 hover:bg-panel">
+                <button type="button" onClick={() => onPickBot(bot.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                  <Mascot bot={bot} size={32} />
+                  <span className="truncate text-[16px]">{bot.name}</span>
+                </button>
+                <button type="button" onClick={() => onTogglePin(bot.id)} className="p-2 text-mute" aria-label={t(lang, "pinBot")}>
+                  <Pin size={15} />
+                </button>
+                {bots.length > 1 && (
+                  <button type="button" onClick={() => setConfirm({ kind: "bot", id: bot.id })} className="p-2 text-mute" aria-label={t(lang, "deleteBot")}>
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <div className="mt-5 text-[13px] uppercase tracking-wide text-mute">{t(lang, "recents")}</div>
       <div className="mt-2 min-h-0 flex-1 space-y-1 overflow-auto">
         {filtered.length === 0 && <p className="px-2 text-[14px] text-mute">{query ? t(lang, "searchEmpty") : t(lang, "emptyRecents")}</p>}
         {filtered.map((chat) => (
           <div key={chat.id} className="flex items-center gap-1 rounded-xl hover:bg-panel">
+            {renaming === chat.id ? (
+              <form
+                className="flex min-w-0 flex-1 items-center gap-1 px-2 py-1"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const title = draft.trim();
+                  if (title) onRenameChat(chat.id, title);
+                  setRenaming(null);
+                }}
+              >
+                <input value={draft} onChange={(event) => setDraft(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" autoFocus />
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onPickChat(chat.id)}
+                className="min-w-0 flex-1 truncate px-2 py-2 text-left text-[15px] text-white/90"
+              >
+                {chat.title || t(lang, "newChat")}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onPickChat(chat.id)}
-              className="min-w-0 flex-1 truncate px-2 py-2 text-left text-[15px] text-white/90"
+              onClick={() => {
+                setRenaming(chat.id);
+                setDraft(chat.title);
+              }}
+              className="p-1 text-mute"
+              aria-label={t(lang, "renameChat")}
             >
-              {chat.title || t(lang, "newChat")}
-            </button>
-            <button type="button" onClick={() => onRenameChat(chat.id)} className="p-1 text-mute" aria-label={t(lang, "renameChat")}>
               <Pencil size={14} />
             </button>
-            <button type="button" onClick={() => onDeleteChat(chat.id)} className="p-1 pr-2 text-mute" aria-label={t(lang, "deleteChat")}>
+            <button type="button" onClick={() => setConfirm({ kind: "chat", id: chat.id })} className="p-1 pr-2 text-mute" aria-label={t(lang, "deleteChat")}>
               <Trash2 size={14} />
             </button>
           </div>
@@ -141,6 +199,28 @@ export function Sidebar({
           <SquarePen size={15} /> {t(lang, "chatFab")}
         </button>
       </div>
+      {confirm && (
+        <div className="fixed inset-0 z-[80] grid place-items-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-[22px] bg-panel p-4">
+            <p className="text-[16px]">{confirm.kind === "chat" ? t(lang, "confirmDeleteChat") : t(lang, "confirmDeleteBot")}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirm(null)} className="rounded-full px-3 py-2 text-mute">{t(lang, "cancel")}</button>
+              <button
+                type="button"
+                data-testid="confirm-delete"
+                onClick={() => {
+                  if (confirm.kind === "chat") onDeleteChat(confirm.id);
+                  else onDeleteBot(confirm.id);
+                  setConfirm(null);
+                }}
+                className="rounded-full bg-white px-3 py-2 text-black"
+              >
+                {t(lang, "confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 

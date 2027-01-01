@@ -74,6 +74,9 @@ export function CollectionPage({
         </Link>
         <h1 className="text-[28px] font-semibold">{t(lang, titleKey)}</h1>
       </div>
+      <p className="mb-4 text-[14px] text-mute">
+        {table === "web_automations" ? t(lang, "automationsNote") : t(lang, "projectsNote")}
+      </p>
       <div className="mb-5 rounded-[22px] bg-panel p-4">
         <input
           value={title}

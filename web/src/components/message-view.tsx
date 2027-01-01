@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Pencil, RefreshCw, Play } from "lucide-react";
+import { Bookmark, Copy, Download, Pencil, RefreshCw, Play } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -9,25 +9,46 @@ import rehypeHighlight from "rehype-highlight";
 import { t, type Lang } from "@/lib/i18n";
 import type { MessageRow } from "@/lib/types";
 
+export function isVisibleMessage(item: MessageRow) {
+  if (item.role === "assistant" && !item.content.trim() && typeof item.payload?.image !== "string" && item.kind !== "question") {
+    return false;
+  }
+  if ((item.role === "system" || item.role === "tool") && !item.content.trim()) return false;
+  return true;
+}
+
 export function MessageView({
   lang,
   item,
+  editing,
   onEdit,
+  onSaveEdit,
+  onCancelEdit,
   onRegenerate,
+  onSave,
   onPreview,
   onImage,
 }: {
   lang: Lang;
   item: MessageRow;
+  editing?: boolean;
   onEdit?: (item: MessageRow) => void;
+  onSaveEdit?: (item: MessageRow, text: string) => void;
+  onCancelEdit?: () => void;
   onRegenerate?: (item: MessageRow) => void;
+  onSave?: (item: MessageRow) => void;
   onPreview?: (code: string) => void;
   onImage?: (src: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState(item.content);
   const reduce = useReducedMotion();
-  const image = typeof item.payload?.image === "string" ? item.payload.image : "";
+  const image = typeof item.payload?.image === "string" ? item.payload.image : typeof item.payload?.url === "string" && item.kind === "image" ? item.payload.url : "";
   const fileName = typeof item.payload?.name === "string" ? item.payload.name : "";
+  const fileUrl = typeof item.payload?.url === "string" ? item.payload.url : "";
+  const saved = item.payload?.saved === true;
+
+  if (!isVisibleMessage(item)) return null;
 
   async function copy() {
     await navigator.clipboard.writeText(item.content);
@@ -49,11 +70,45 @@ export function MessageView({
               <img src={image} alt="" className="max-h-56 w-full object-cover" />
             </button>
           )}
-          {fileName && !image && <div className="mb-1 text-[13px] text-mute">{fileName}</div>}
-          <div>{item.content}</div>
+          {fileName && !image && (
+            <a href={fileUrl || undefined} className="mb-1 block text-[13px] text-mute" download={fileName}>
+              {fileName}
+            </a>
+          )}
+          {editing ? (
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const next = draft.trim();
+                if (next) onSaveEdit?.(item, next);
+              }}
+            >
+              <textarea
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                className="min-h-20 w-full resize-none bg-transparent outline-none"
+                data-testid="edit-input"
+              />
+              <div className="flex justify-end gap-2 text-[12px]">
+                <button type="button" onClick={onCancelEdit}>{t(lang, "cancel")}</button>
+                <button type="submit">{t(lang, "save")}</button>
+              </div>
+            </form>
+          ) : (
+            <div>{item.content}</div>
+          )}
         </div>
-        {onEdit && (
-          <button type="button" data-testid="edit-message" onClick={() => onEdit(item)} className="flex items-center gap-1 text-[12px] text-mute">
+        {onEdit && !editing && (
+          <button
+            type="button"
+            data-testid="edit-message"
+            onClick={() => {
+              setDraft(item.content);
+              onEdit(item);
+            }}
+            className="flex items-center gap-1 text-[12px] text-mute"
+          >
             <Pencil size={12} /> {t(lang, "edit")}
           </button>
         )}
@@ -79,29 +134,31 @@ export function MessageView({
       data-testid="assistant-message"
     >
       {image && (
-        <button type="button" onClick={() => onImage?.(image)} className="block overflow-hidden rounded-2xl">
+        <button type="button" onClick={() => onImage?.(image)} className="block overflow-hidden rounded-2xl" data-testid="generated-image">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={image} alt="" className="max-h-72 w-full object-cover" />
+          <img src={image} alt={item.content} className="max-h-72 w-full object-cover" />
         </button>
       )}
-      <div className="prose prose-invert max-w-none text-[17px] leading-7">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeHighlight]}
-          components={{
-            img: ({ src, alt }) =>
-              typeof src === "string" ? (
-                <button type="button" onClick={() => onImage?.(src)}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={src} alt={alt ?? ""} className="max-h-72 rounded-2xl" />
-                </button>
-              ) : null,
-            pre: ({ children }) => <CodeBlock lang={lang}>{children}</CodeBlock>,
-          }}
-        >
-          {item.content}
-        </ReactMarkdown>
-      </div>
+      {item.content.trim() && (
+        <div className="chat-md max-w-none text-[17px] leading-7">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              img: ({ src, alt }) =>
+                typeof src === "string" ? (
+                  <button type="button" onClick={() => onImage?.(src)}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={src} alt={alt ?? ""} className="max-h-72 rounded-2xl" />
+                  </button>
+                ) : null,
+              pre: ({ children }) => <CodeBlock lang={lang}>{children}</CodeBlock>,
+            }}
+          >
+            {item.content}
+          </ReactMarkdown>
+        </div>
+      )}
       <div className="flex flex-wrap gap-3 text-[12px] text-mute">
         <button type="button" onClick={() => void copy()} className="flex items-center gap-1">
           <Copy size={12} /> {copied ? t(lang, "copied") : t(lang, "copy")}
@@ -109,6 +166,11 @@ export function MessageView({
         {onRegenerate && (
           <button type="button" data-testid="regenerate-message" onClick={() => onRegenerate(item)} className="flex items-center gap-1">
             <RefreshCw size={12} /> {t(lang, "regenerate")}
+          </button>
+        )}
+        {onSave && (
+          <button type="button" onClick={() => onSave(item)} className="flex items-center gap-1">
+            <Bookmark size={12} /> {saved ? t(lang, "savedMessage") : t(lang, "saveMessage")}
           </button>
         )}
         {artifact && onPreview && (
@@ -156,12 +218,27 @@ export function extractArtifact(content: string) {
   return match?.[1]?.trim() || "";
 }
 
-export function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
+export function Lightbox({ src, name, onClose, downloadLabel }: { src: string; name?: string; onClose: () => void; downloadLabel: string }) {
   return (
-    <button type="button" onClick={onClose} className="fixed inset-0 z-50 grid place-items-center bg-black/90 p-4">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" className="max-h-full max-w-full rounded-xl" />
-    </button>
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/90 p-4">
+      <div className="mb-3 flex justify-end gap-2">
+        <a
+          href={src}
+          download={name || "ybot-image.jpg"}
+          className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-2 text-[13px]"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Download size={14} /> {downloadLabel}
+        </a>
+        <button type="button" onClick={onClose} className="rounded-full bg-white/10 px-3 py-2 text-[13px]">
+          ×
+        </button>
+      </div>
+      <button type="button" onClick={onClose} className="grid min-h-0 flex-1 place-items-center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="" className="max-h-full max-w-full rounded-xl" />
+      </button>
+    </div>
   );
 }
 

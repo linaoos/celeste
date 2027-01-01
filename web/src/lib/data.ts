@@ -18,6 +18,7 @@ const colleagueSchema = z.object({
   name: z.string().optional(),
   role: z.string().optional(),
   mascot: z.string().optional(),
+  pinned: z.boolean().optional(),
 });
 
 const settingsSchema = z.object({
@@ -72,7 +73,7 @@ export function botsFromSettings(settings: SettingsView | null): Bot[] {
       role: String(row.role || fallback[0].role).slice(0, 40),
       accent: mascotAccent[mascot],
       mascot,
-      pinned: true,
+      pinned: row && "pinned" in row ? row.pinned !== false : true,
     };
   });
 }
@@ -84,6 +85,7 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     name: bot.name,
     role: bot.role,
     mascot: bot.mascot,
+    pinned: bot.pinned,
     notifications: true,
   }));
   const { data: userData } = await supabase.auth.getUser();
@@ -118,6 +120,23 @@ export async function deleteChat(id: string) {
   await supabase.from("web_chats").delete().eq("id", id);
 }
 
+export async function signStoredFile(path: string) {
+  if (!path) return "";
+  const supabase = createClient();
+  const { data } = await supabase.storage.from("ybot-files").createSignedUrl(path, 60 * 60 * 24);
+  return data?.signedUrl ?? "";
+}
+
+async function withFreshFiles(rows: MessageRow[]) {
+  return await Promise.all(rows.map(async (row) => {
+    const path = typeof row.payload.path === "string" ? row.payload.path : "";
+    if (!path) return row;
+    const url = await signStoredFile(path);
+    if (!url) return row;
+    return { ...row, payload: { ...row.payload, image: row.kind === "image" || String(row.payload.mime ?? "").startsWith("image/") ? url : row.payload.image, url } };
+  }));
+}
+
 export async function listMessages(chatId: string): Promise<MessageRow[]> {
   const supabase = createClient();
   const { data } = await supabase
@@ -125,7 +144,35 @@ export async function listMessages(chatId: string): Promise<MessageRow[]> {
     .select("*")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: true });
-  return z.array(messageSchema).parse(data ?? []);
+  return await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+}
+
+export async function listLibraryMessages(): Promise<MessageRow[]> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("web_messages")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+  return rows.filter((row) => {
+    const saved = row.payload.saved === true;
+    return saved || row.kind === "image" || row.kind === "file";
+  });
+}
+
+export async function uploadUserFile(file: File) {
+  const supabase = createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) throw new Error("auth");
+  const ext = file.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+  const path = `${userData.user.id}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage.from("ybot-files").upload(path, file, {
+    contentType: file.type || "application/octet-stream",
+    upsert: false,
+  });
+  if (error) throw error;
+  return { path, url: await signStoredFile(path) };
 }
 
 export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
@@ -136,9 +183,9 @@ export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
   return messageSchema.parse(data);
 }
 
-export async function updateMessage(id: string, content: string) {
+export async function updateMessage(id: string, content: string, payload?: Record<string, unknown>) {
   const supabase = createClient();
-  await supabase.from("web_messages").update({ content }).eq("id", id);
+  await supabase.from("web_messages").update(payload ? { content, payload } : { content }).eq("id", id);
 }
 
 export async function deleteMessages(ids: string[]) {
@@ -162,13 +209,35 @@ const streamEventSchema = z.object({
   delta: z.string().optional(),
   text: z.string().optional(),
   done: z.boolean().optional(),
+  status: z.string().optional(),
+  error: z.string().optional(),
+  image: z.object({
+    prompt: z.string().optional(),
+    path: z.string().optional(),
+    url: z.string().optional(),
+    mime: z.string().optional(),
+    b64: z.string().optional(),
+  }).optional(),
+  question: z.object({
+    title: z.string(),
+    options: z.array(z.string()),
+  }).optional(),
 });
+
+export type StreamResult = {
+  status: number;
+  text: string;
+  error?: string;
+  image?: z.infer<typeof streamEventSchema>["image"];
+  question?: z.infer<typeof streamEventSchema>["question"];
+};
 
 export async function askCloudStream(
   body: Record<string, unknown>,
   signal: AbortSignal | undefined,
   onDelta: (text: string) => void,
-) {
+  onStatus?: (status: string) => void,
+): Promise<StreamResult> {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -177,13 +246,15 @@ export async function askCloudStream(
   });
   const type = response.headers.get("content-type") ?? "";
   if (!type.includes("text/event-stream") || !response.body) {
-    const json: unknown = await response.json().catch(() => null);
-    return { status: response.status, json, text: "" };
+    return { status: response.status, text: "" , error: "stream" };
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
+  let image: StreamResult["image"];
+  let question: StreamResult["question"];
+  let error = "";
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -202,22 +273,37 @@ export async function askCloudStream(
           onDelta(text);
         }
         if (event.data.text && event.data.done) text = event.data.text || text;
+        if (event.data.status) onStatus?.(event.data.status);
+        if (event.data.image) image = event.data.image;
+        if (event.data.question) question = event.data.question;
+        if (event.data.error) error = event.data.error;
       } catch {
         // Ignore malformed proxy chunks.
       }
     }
   }
-  return { status: response.status, json: {}, text };
+  return { status: response.status, text, image, question, error: error || undefined };
 }
 
-export async function askVoice() {
+export async function askVoice(language: "ru" | "en") {
   const response = await fetch("/api/voice", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ language: "ru" }),
+    body: JSON.stringify({ language, web: true }),
   });
   const json: unknown = await response.json().catch(() => null);
   return { status: response.status, json };
+}
+
+export async function transcribeAudio(audio: string, mime: string, language: "ru" | "en") {
+  const response = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audio, mime, language }),
+  });
+  const json: unknown = await response.json().catch(() => null);
+  const parsed = z.object({ text: z.string() }).safeParse(json);
+  return { status: response.status, text: parsed.success ? parsed.data.text : "" };
 }
 
 export { mascotIds };

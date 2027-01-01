@@ -49,10 +49,11 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     });
     setPending(false);
     if (result.error) {
-      setError(result.error.message);
+      const message = result.error.message.toLowerCase();
+      setError(message.includes("invalid") || message.includes("credential") ? t(lang, "badLogin") : t(lang, "authFailed"));
       return;
     }
-    router.replace("/chat");
+    router.replace(mode === "up" ? "/onboarding" : "/chat");
     router.refresh();
   }
 

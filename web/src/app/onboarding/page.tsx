@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Mascot } from "@/components/mascot";
 import { QuestionCard } from "@/components/question-card";
 import { Composer } from "@/components/composer";
-import { saveBots } from "@/lib/data";
+import { botsFromSettings, loadSettings, saveBots } from "@/lib/data";
 import { t } from "@/lib/i18n";
 import { defaultBots, mascotAccent, type Bot } from "@/lib/types";
 
@@ -14,7 +14,26 @@ export default function OnboardingPage() {
   const router = useRouter();
   const [bots, setBots] = useState<Bot[]>(defaultBots());
   const [step, setStep] = useState(0);
+  const [ready, setReady] = useState(false);
   const bot = bots[step < 2 ? 0 : 1] ?? bots[0];
+
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      if (window.location.pathname.startsWith("/preview")) {
+        setReady(true);
+        return;
+      }
+      return loadSettings();
+    }).then((settings) => {
+      if (!settings && window.location.pathname.startsWith("/preview")) return;
+      if (settings?.onboarded === true) {
+        router.replace("/chat");
+        return;
+      }
+      setBots(botsFromSettings(settings ?? null));
+      setReady(true);
+    });
+  }, [router]);
 
   const question = useMemo(() => {
     if (step === 0) {
@@ -40,7 +59,7 @@ export default function OnboardingPage() {
   async function finish(nextBots: Bot[]) {
     const preview = window.location.pathname.startsWith("/preview");
     if (!preview) await saveBots(nextBots, { onboarded: true });
-    router.replace(preview ? "/preview" : "/chat");
+    window.location.assign(preview ? "/preview" : "/chat");
   }
 
   function withSecond(list: Bot[]) {
@@ -49,18 +68,18 @@ export default function OnboardingPage() {
   }
 
   async function answer(value: string) {
-    const other = value === t(lang, "other");
-    if (other) return;
     const next = bots.map((item) => ({ ...item }));
-    if (step === 0) next[0].name = value;
-    if (step === 1) next[0].role = value;
-    const ready = step === 1 ? withSecond(next) : next;
-    if (step === 2 && ready[1]) ready[1].name = value;
-    if (step === 3 && ready[1]) ready[1].role = value;
-    setBots(ready);
-    if (step === 3) await finish(ready);
+    if (step === 0) next[0].name = value.slice(0, 24);
+    if (step === 1) next[0].role = value.slice(0, 40);
+    const readyBots = step === 1 ? withSecond(next) : next;
+    if (step === 2 && readyBots[1]) readyBots[1].name = value.slice(0, 24);
+    if (step === 3 && readyBots[1]) readyBots[1].role = value.slice(0, 40);
+    setBots(readyBots);
+    if (step === 3) await finish(readyBots);
     else setStep(step + 1);
   }
+
+  if (!ready) return <main className="grid h-dvh place-items-center bg-ink text-mute">{t(lang, "thinking")}</main>;
 
   return (
     <main className="flex h-dvh flex-col bg-ink px-4 pb-[max(8px,var(--safe-bottom))] pt-[max(12px,var(--safe-top))]">
@@ -90,16 +109,9 @@ export default function OnboardingPage() {
           lang={lang}
           placeholder={t(lang, "composer")}
           accent={bot.accent}
-          onSend={(text) => {
-            const next = bots.map((item) => ({ ...item }));
-            const ready = step === 1 ? withSecond(next) : next;
-            if ((step === 0 || step === 2) && ready[step === 0 ? 0 : 1]) ready[step === 0 ? 0 : 1].name = text.slice(0, 24);
-            if ((step === 1 || step === 3) && ready[step === 1 ? 0 : 1]) ready[step === 1 ? 0 : 1].role = text.slice(0, 40);
-            setBots(ready);
-            if (step === 3) void finish(ready);
-            else setStep(step + 1);
-          }}
+          onSend={(text) => void answer(text)}
           onAttach={() => undefined}
+          onClearFile={() => undefined}
           onMic={() => undefined}
           onVoice={() => undefined}
         />

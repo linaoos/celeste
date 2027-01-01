@@ -2,6 +2,125 @@ const env = (name: string) => Deno.env.get(name) ?? "";
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 
+const tools = [
+  {
+    type: "function",
+    name: "generate_image",
+    description:
+      "Generate one real image when the user asks to draw, paint, illustrate, or create a picture. Never answer a drawing request with HTML, CSS, SVG, or ASCII art.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Detailed image prompt in the user's language" },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: "function",
+    name: "ask_question",
+    description:
+      "Ask the user a multiple-choice question. Use this instead of printing A) B) C) options as plain text. Always include a short Other choice.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string" },
+        options: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 2,
+          maxItems: 6,
+        },
+      },
+      required: ["question", "options"],
+      additionalProperties: false,
+    },
+  },
+];
+
+function secretKey() {
+  const legacy = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return legacy;
+  try {
+    const parsed: unknown = JSON.parse(env("SUPABASE_SECRET_KEYS") || "{}");
+    if (!parsed || typeof parsed !== "object") return "";
+    const record = parsed as Record<string, string>;
+    return record.default || Object.values(record)[0] || "";
+  } catch {
+    return "";
+  }
+}
+
+async function draw(promptText: string, key: string) {
+  const response = await fetch("https://api.grok.com/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+    body: JSON.stringify({
+      model: "grok-imagine-image-2.0",
+      prompt: promptText.slice(0, 800),
+      n: 1,
+      response_format: "b64_json",
+    }),
+    signal: AbortSignal.timeout(55000),
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  const b64 = typeof data?.data?.[0]?.b64_json === "string" ? data.data[0].b64_json : "";
+  const mime = typeof data?.data?.[0]?.mime_type === "string" ? data.data[0].mime_type : "image/jpeg";
+  if (!b64 || b64.length > 6_000_000) return null;
+  return { b64, mime };
+}
+
+function decodeBase64(b64: string) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function storeImage(userId: string, b64: string, mime: string) {
+  const service = secretKey();
+  const base = env("SUPABASE_URL");
+  if (!service || !base) return null;
+  const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+  const path = `${userId}/${crypto.randomUUID()}.${ext}`;
+  const uploaded = await fetch(`${base}/storage/v1/object/ybot-files/${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + service,
+      apikey: service,
+      "Content-Type": mime,
+      "x-upsert": "false",
+    },
+    body: decodeBase64(b64),
+  });
+  if (!uploaded.ok) return null;
+  const signed = await fetch(`${base}/storage/v1/object/sign/ybot-files/${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + service,
+      apikey: service,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ expiresIn: 60 * 60 * 24 * 7 }),
+  });
+  if (!signed.ok) return { path, url: "" };
+  const payload = await signed.json();
+  const relative = typeof payload?.signedURL === "string" ? payload.signedURL : "";
+  const url = relative.startsWith("http") ? relative : relative ? `${base}/storage/v1${relative}` : "";
+  return { path, url };
+}
+
+function parseArgs(raw: string) {
+  try {
+    const value: unknown = JSON.parse(raw || "{}");
+    return value && typeof value === "object" ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") return reply({}, 405);
@@ -13,18 +132,20 @@ Deno.serve(async (req) => {
     });
     if (!auth.ok) return reply({}, 401);
     const user = await auth.json();
-    // Owner removed the CELESTE_OWNER_ID check on purpose for private testing.
     if (!user.id) return reply({}, 401);
     const key = env("GROK_API_KEY");
     if (!key) return reply({ error: "not configured" }, 503);
     const raw = await req.text();
-    if (raw.length > 600000) return reply({}, 413);
+    if (raw.length > 900000) return reply({}, 413);
     const b = JSON.parse(raw);
     const lang = b.language === "en" ? "English" : "Russian";
     const mate = typeof b.colleague === "string" ? b.colleague.slice(0, 24) : "Celeste";
     const role = typeof b.role === "string" ? b.role.slice(0, 40) : "";
-    const input = typeof b.input === "string" ? b.input.slice(0, 12000) : "";
+    const input = typeof b.input === "string" ? b.input.slice(0, 16000) : "";
     if (!input) return reply({}, 400);
+    // main and the current preview only read text deltas. Structured image and
+    // question events are opt-in so those clients do not fall back to a second request.
+    const protocol2 = b.protocol === 2;
     const image = typeof b.image === "string" && b.image.length < 400000 ? b.image : "";
     const payloadInput = image
       ? [{
@@ -35,6 +156,7 @@ Deno.serve(async (req) => {
         ],
       }]
       : input;
+
     const upstream = await fetch("https://api.grok.com/v1/responses", {
       method: "POST",
       headers: {
@@ -47,15 +169,24 @@ Deno.serve(async (req) => {
         stream: true,
         instructions:
           "Ты " + mate + ", агент в приложении Ybot. Роль: " + (role || "помощник") +
-          ". Отвечай на языке: " + lang +
-          ". Пиши обычным текстом или Markdown. Если нужен живой пример, добавь один блок ```html с полной страницей. Не вызывай инструменты телефона.",
+          ". Отвечай целиком на языке пользователя: " + lang +
+          ". Не смешивай языки и не оставляй отдельные слова на другом языке. " +
+          "Пиши обычным текстом или Markdown. " +
+          "Если пользователь просит нарисовать, написать картинку или сгенерировать изображение, вызови generate_image. Не рисуй HTML, CSS, SVG или ASCII. " +
+          "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
+          "Если во вложении есть текст файла, опирайся на этот текст. " +
+          "Не вызывай инструменты телефона.",
         input: payloadInput,
+        tools,
+        tool_choice: "auto",
+        parallel_tool_calls: false,
         max_output_tokens: 1800,
       }),
     });
     if (!upstream.ok || !upstream.body) {
       return reply({ error: "upstream", status: upstream.status }, 502);
     }
+
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
     const stream = new ReadableStream({
@@ -63,8 +194,74 @@ Deno.serve(async (req) => {
         const reader = upstream.body!.getReader();
         let buffer = "";
         let text = "";
+        let callName = "";
+        let callArgs = "";
         const send = (data: unknown) =>
           controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"));
+        const finishTool = async () => {
+          if (!callName) return false;
+          const args = parseArgs(callArgs);
+          if (callName === "generate_image") {
+            const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
+            if (prompt.length < 3) {
+              if (protocol2) send({ error: "image failed" });
+              else {
+                const fail = lang === "English" ? "Could not generate the image." : "Не получилось создать картинку.";
+                send({ delta: fail });
+                text = fail;
+              }
+              return true;
+            }
+            if (protocol2) send({ status: "drawing" });
+            const drawn = await draw(prompt, key);
+            if (!drawn) {
+              if (protocol2) send({ error: "image failed" });
+              else {
+                const fail = lang === "English" ? "Could not generate the image." : "Не получилось создать картинку.";
+                send({ delta: fail });
+                text = fail;
+              }
+              return true;
+            }
+            const stored = await storeImage(String(user.id), drawn.b64, drawn.mime);
+            if (protocol2) {
+              send({
+                image: {
+                  prompt,
+                  path: stored?.path ?? "",
+                  url: stored?.url ?? "",
+                  mime: drawn.mime,
+                  b64: stored?.url ? "" : drawn.b64,
+                },
+              });
+              return true;
+            }
+            const src = stored?.url || `data:${drawn.mime};base64,${drawn.b64}`;
+            const markdown = `![${prompt.replace(/[\[\]]/g, "")}](${src})`;
+            send({ delta: markdown });
+            text = markdown;
+            return true;
+          }
+          if (callName === "ask_question") {
+            const question = typeof args.question === "string" ? args.question.trim() : "";
+            const options = Array.isArray(args.options)
+              ? args.options.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim().slice(0, 80)).slice(0, 6)
+              : [];
+            if (question && options.length >= 2) {
+              if (protocol2) {
+                send({ question: { title: question.slice(0, 240), options } });
+                return true;
+              }
+              const other = lang === "English" ? "Other" : "Другое";
+              const listed = options.includes(other) ? options : [...options, other];
+              const plain = [question.slice(0, 240), ...listed.map((option, index) => `${index + 1}. ${option}`)].join("\n");
+              send({ delta: plain });
+              text = plain;
+              return true;
+            }
+          }
+          return false;
+        };
         try {
           while (true) {
             const { done, value } = await reader.read();
@@ -79,8 +276,28 @@ Deno.serve(async (req) => {
               if (!payload || payload === "[DONE]") continue;
               try {
                 const event = JSON.parse(payload);
-                const delta = event.delta ?? event.text ?? "";
-                if (typeof delta === "string" && delta && (event.type === "response.output_text.delta" || event.type === "response.text.delta" || !event.type)) {
+                const type = typeof event.type === "string" ? event.type : "";
+                if (type === "response.output_item.added" && event.item?.type === "function_call") {
+                  callName = typeof event.item.name === "string" ? event.item.name : callName;
+                  if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
+                }
+                if (type === "response.function_call_arguments.delta" && typeof event.delta === "string") {
+                  callArgs += event.delta;
+                }
+                if (type === "response.function_call_arguments.done") {
+                  if (typeof event.name === "string") callName = event.name;
+                  if (typeof event.arguments === "string") callArgs = event.arguments;
+                }
+                if (type === "response.output_item.done" && event.item?.type === "function_call") {
+                  if (typeof event.item.name === "string") callName = event.item.name;
+                  if (typeof event.item.arguments === "string") callArgs = event.item.arguments;
+                }
+                const delta = event.delta ?? "";
+                if (
+                  typeof delta === "string" &&
+                  delta &&
+                  (type === "response.output_text.delta" || type === "response.text.delta" || !type)
+                ) {
                   text += delta;
                   send({ delta });
                 }
@@ -89,7 +306,9 @@ Deno.serve(async (req) => {
               }
             }
           }
-          send({ done: true, text });
+          const handled = await finishTool();
+          if (!handled) send({ done: true, text });
+          else send({ done: true, text });
         } catch {
           send({ error: "stream failed" });
         } finally {

@@ -31,15 +31,12 @@ export async function updateSession(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const needsAuth = protectedPaths.some((p) => path === p || path.startsWith(p + "/"));
 
-  if (!user && needsAuth) {
+  // Next strips flight markers before proxy runs, and redirecting those
+  // requests makes the followed /chat?_rsc= URL return 404.
+  if (!user && needsAuth && request.headers.get("accept")?.includes("text/html")) {
     const url = request.nextUrl.clone();
     url.pathname = "/sign-in";
-    return NextResponse.redirect(url);
-  }
-
-  if (user && (path === "/sign-in" || path === "/sign-up" || path === "/")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/chat";
+    url.search = "";
     return NextResponse.redirect(url);
   }
 

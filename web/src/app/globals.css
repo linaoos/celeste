@@ -56,6 +56,37 @@ body {
   padding: 0 !important;
 }
 
+.chat-md ul,
+.chat-md ol {
+  margin: 0.4rem 0 0.4rem 1.2rem;
+  padding: 0;
+}
+
+.chat-md ul {
+  list-style: disc;
+}
+
+.chat-md ol {
+  list-style: decimal;
+}
+
+.chat-md li {
+  margin: 0.15rem 0;
+}
+
+.chat-md li::marker {
+  color: #d8d8de;
+}
+
+.chat-md p + p {
+  margin-top: 0.6rem;
+}
+
+.chat-md a {
+  color: #9ad4ff;
+  text-decoration: underline;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
