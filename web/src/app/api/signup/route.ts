@@ -1,8 +1,12 @@
+import { signupOutcome, signupRequestSchema } from "@/lib/signup";
 import { supabaseKey, supabaseUrl } from "@/lib/supabase/env";
 
 export async function POST(request: Request) {
-  const body = await request.text();
-  if (body.length > 2000) return Response.json({ error: "invalid" }, { status: 413 });
+  const raw: unknown = await request.json().catch(() => null);
+  const parsed = signupRequestSchema.safeParse(raw);
+  if (!parsed.success) {
+    return Response.json({ kind: "invalid" } satisfies { kind: "invalid" }, { status: 400 });
+  }
 
   const upstream = await fetch(`${supabaseUrl()}/functions/v1/celeste-signup`, {
     method: "POST",
@@ -11,11 +15,29 @@ export async function POST(request: Request) {
       Authorization: `Bearer ${supabaseKey()}`,
       "Content-Type": "application/json",
     },
-    body,
+    body: JSON.stringify(parsed.data),
   });
-  const text = await upstream.text();
-  return new Response(text, {
-    status: upstream.status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  const payload: unknown = await upstream.json().catch(() => null);
+  const outcome = signupOutcome(payload);
+  return Response.json(outcome, {
+    status: signupStatus(outcome),
+    headers: { "Cache-Control": "no-store" },
   });
+}
+
+function signupStatus(outcome: ReturnType<typeof signupOutcome>): number {
+  switch (outcome.kind) {
+    case "ok":
+      return 200;
+    case "exists":
+      return 409;
+    case "invalid":
+      return 400;
+    case "failed":
+      return 502;
+    default: {
+      const exhaustive: never = outcome;
+      return exhaustive;
+    }
+  }
 }

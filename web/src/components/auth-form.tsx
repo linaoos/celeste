@@ -4,10 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
+import { signupErrorMessage, signupOutcome } from "@/lib/signup";
 import { createClient } from "@/lib/supabase/client";
 import { supabaseConfigured } from "@/lib/supabase/env";
 
-export function AuthForm({ mode }: { mode: "in" | "up" }) {
+type AuthMode = "in" | "up";
+
+export function AuthForm({ mode }: { mode: AuthMode }) {
   const lang: Lang = "ru";
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -30,10 +33,12 @@ export function AuthForm({ mode }: { mode: "in" | "up" }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const payload = await created.json().catch(() => ({}));
-      if (!created.ok) {
+      const payload: unknown = await created.json().catch(() => null);
+      const outcome = signupOutcome(payload);
+      const problem = signupErrorMessage(outcome);
+      if (!created.ok || problem) {
         setPending(false);
-        setError(payload.error === "exists" ? t(lang, "accountExists") : t(lang, "signupFailed"));
+        setError(problem === "exists" ? t(lang, "accountExists") : t(lang, "signupFailed"));
         return;
       }
     }

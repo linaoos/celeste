@@ -26,3 +26,4 @@ npm run dev
 ```
 
 Проверки: `npm run lint`, `npm run typecheck`, `npm run build`.
+Дымовой тест регистрации: поднимите приложение и выполните `npm run test:e2e`.

@@ -66,7 +66,7 @@ export function MessageView({
   const artifact = extractArtifact(item.content);
 
   return (
-    <div className="max-w-[92%] space-y-2">
+    <div className="max-w-[92%] space-y-2" data-testid="assistant-message">
       {image && (
         <button type="button" onClick={() => onImage?.(image)} className="block overflow-hidden rounded-2xl">
           {/* eslint-disable-next-line @next/next/no-img-element */}
