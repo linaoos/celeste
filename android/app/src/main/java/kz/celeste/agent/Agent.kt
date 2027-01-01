@@ -17,6 +17,9 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
     private var answer:CompletableDeferred<Boolean>?=null
     private var action=false
     private var result=""
+    private var draft=""
+    private var image:String?=null
+    private val acting=setOf("tap_text","tap_xy","type_text","press_enter")
     var command=""
     fun confirm(yes:Boolean){answer?.complete(yes)}
     fun transcript(s:String){
@@ -51,7 +54,13 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
         Hub.phase.value=Phase.ACTING
         delay(100)
         val screen=Screen.current.value?:error("Accessibility")
-        if(name=="get_screen")return screen.read().snapshot
+        if(name=="get_screen")return screen.read().layout
+        if(name=="see_screen"){
+            if(voice!=null)return screen.read().layout
+            val s=screen.shot()
+            image=s?.first
+            return if(s!=null)"screenshot attached; real pixels = image coordinates x "+s.second else "screenshot failed"
+        }
         if(!action){pulse();action=true}
         if(name=="open_app"){
             val pkg=screen.launch(a.getString("name"))
@@ -61,30 +70,47 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
             return if(changed)"opened" else "not verified"
         }
         val before=screen.read()
-        val value=a.optString("text",a.optString("direction")).trim()
+        val value=if(name=="tap_xy")a.optString("x").trim()+","+a.optString("y").trim()
+            else a.optString("text",a.optString("direction")).trim()
+        val index=a.optString("index").trim()
+        val chat=Policy.messenger(before.pkg)
+        if(name in acting){
+            check(!Policy.sensitive(before.snapshot)){"Payment screen blocked"}
+            if(name=="tap_text"||name=="type_text")require(value.length in 1..300)
+            if(name=="tap_text")check(!Policy.money(value)){"Finance action blocked"}
+        }
+        val send=chat && ((draft.isNotEmpty() && (name=="press_enter"||name=="tap_xy")) || (name=="tap_text" && Policy.send(value)))
         val safe=Policy.skip(before.pkg,value) && name=="tap_text"
-        if(name=="tap_text"||name=="type_text"){
-            require(value.length in 1..300)
-            // No verified recipient identity in the accessibility tree. Fail closed.
-            check(before.pkg!=Policy.CHAT){"Telegram read only"}
-            check(!Regex("(?i)pay|оплат|купить|buy|перевести|send|отправ").containsMatchIn(value))
-            if(!safe)ask(before.pkg+" · "+(if(name=="tap_text")tr("Нажать","Tap") else tr("Ввести","Type"))+" «"+value+"»?")
+        val hint=before.snapshot.lines().drop(1).take(3).joinToString(" / ")
+        if(send){
+            ask(tr("Отправить","Send")+(if(draft.isNotEmpty())" «"+draft+"»" else "")+"? "+before.pkg+" · "+hint)
+        }else if(name=="type_text" && chat){
+        }else if(name=="tap_text"||name=="tap_xy"||name=="type_text"){
+            if(!safe)ask(before.pkg+" · "+(if(name=="type_text")tr("Ввести","Type") else tr("Нажать","Tap"))+" «"+value+"»?")
         }else if(Hub.prefs.value.optString("confirmations")=="always")ask(before.pkg+" · "+name+" "+value+"?")
         check(indicate())
         currentCoroutineContext().ensureActive()
-        val ok=screen.act(name,value,before)
+        val ok=screen.act(name,value,before,index)
         delay(650)
+        if(ok && name=="type_text" && chat)draft=value
+        if(ok && send)draft=""
         val changed=ok && runCatching{screen.read().snapshot!=before.snapshot}.getOrDefault(false)
         guard.verify(changed)
         return if(changed)"changed" else "not verified"
     }
     suspend fun run(input:String){
         command=input
-        var context=obj("user" to input).toString()
+        runCatching{Memory.load()}
+        var context=obj("user" to input,"recent" to JSONArray(Memory.recent()),"memory" to JSONArray(Memory.facts)).toString()
         var verified=true
         while(true){
             Hub.phase.value=if(voice==null)Phase.THINKING else Phase.LISTENING
-            val call=voice?.calls?.receive()?:model.next(context).let{CallSpec("",it.getString("name"),it.getJSONObject("args"))}
+            val reply=if(voice!=null)null else {
+                val img=image
+                image=null
+                if(img==null)model.next(context) else Cloud.function("chat",Hub.config().put("input",context).put("image",img))
+            }
+            val call=voice?.calls?.receive()?:reply!!.let{CallSpec("",it.getString("name"),it.getJSONObject("args"))}
             currentCoroutineContext().ensureActive()
             guard.step()
             val n=if(action && verified && call.name=="speak")"stop" else call.name
@@ -105,8 +131,9 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
                 "show_card"->{publish(a.getString("title"),a.getString("markdown"));terminal=true;"saved"}
                 "web_search"->Cloud.function("chat",Hub.config().put("search",a.getString("query"))).getJSONObject("args").getString("text").take(6000)
                 "ask_user"->{ask(a.getString("question").take(500));"confirmed"}
-                "open_app","get_screen","tap_text","type_text","scroll","go_back"->screen(n,a).also{
-                    if(n!="get_screen")verified=it!="not verified"
+                "remember"->{Memory.remember(a.getString("text"));"saved"}
+                "open_app","get_screen","see_screen","tap_text","tap_xy","type_text","press_enter","scroll","go_back"->screen(n,a).also{
+                    if(n!="get_screen" && n!="see_screen")verified=it!="not verified"
                 }
                 else->error("Unknown tool")
             }
@@ -125,6 +152,7 @@ class Agent(private val model:TextBackend,private val voice:VoiceBackend?,
         if(command.isBlank() && steps.length()==0 && status!="error")return
         val row=obj("command" to command.ifBlank{"Voice"},"status" to status,"steps" to steps,
             "result" to result.ifBlank{status})
+        Memory.note(command.ifBlank{"Voice"},result.ifBlank{status})
         runCatching{Cloud.save("task_history",row)}.onFailure{Log.w("Celeste","History unavailable")}
     }
 }
