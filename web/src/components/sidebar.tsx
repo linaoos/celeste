@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Clock3, Folder, KeyRound, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
+import { BookOpen, Clock3, Folder, GraduationCap, KeyRound, Pin, PinOff, Pencil, Plus, Search, SquarePen, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "vaul";
 import { Mascot } from "./mascot";
@@ -87,6 +87,7 @@ export function Sidebar({
         {!preview && <SideLink href="/settings" icon={<KeyRound size={18} />} label={t(lang, "settings")} />}
         <SideLink href={`${prefix}/library`} icon={<BookOpen size={18} />} label={t(lang, "library")} />
         <SideLink href={`${prefix}/projects`} icon={<Folder size={18} />} label={t(lang, "projects")} />
+        {!preview && <SideLink href="/study" icon={<GraduationCap size={18} />} label={t(lang, "study")} />}
         <button
           type="button"
           onClick={onAddBot}
