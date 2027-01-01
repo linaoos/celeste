@@ -30,6 +30,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.2")
     implementation("androidx.lifecycle:lifecycle-service:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("com.composables:icons-lucide-android:2.2.1")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("ai.picovoice:porcupine-android:5.0.0")
     testImplementation("junit:junit:4.13.2")
