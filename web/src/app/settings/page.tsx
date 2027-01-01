@@ -40,7 +40,7 @@ export default function SettingsPage() {
       .select("status, external_name, last_error, bot_id, deliver_routines")
       .eq("provider", "telegram")
       .maybeSingle()
-      .then(({ data }) => {
+      .then(({ data }: { data: { status: string; external_name: string | null; last_error: string | null; bot_id: string | null; deliver_routines: boolean } | null }) => {
         if (!data) return;
         setConnection(data);
         if (typeof data.bot_id === "string") setBotId(data.bot_id);
@@ -158,7 +158,7 @@ export default function SettingsPage() {
                   setError("");
                   setConnection(null);
                   const supabase = createClient();
-                  void supabase.rpc("delete_connection", { p_provider: "telegram" }).then(({ error: rpcError }) => {
+                  void supabase.rpc("delete_connection", { p_provider: "telegram" }).then(({ error: rpcError }: { error: { message: string } | null }) => {
                     if (rpcError) {
                       setConnection(previous);
                       setError(t(lang, "deleteFail"));
