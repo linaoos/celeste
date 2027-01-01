@@ -67,13 +67,16 @@ export function CollectionPage({
   }
 
   return (
-    <main className="min-h-dvh bg-ink px-4 py-5 text-text">
+    <main className="h-dvh overflow-auto bg-ink px-4 py-5 pb-[max(20px,var(--safe-bottom))] pt-[max(16px,var(--safe-top))] text-text">
       <div className="mb-5 flex items-center gap-3">
         <Link href="/chat" className="grid h-10 w-10 place-items-center rounded-full bg-panel">
           ‹
         </Link>
         <h1 className="text-[28px] font-semibold">{t(lang, titleKey)}</h1>
       </div>
+      <p className="mb-4 text-[14px] text-mute">
+        {table === "web_automations" ? t(lang, "automationsNote") : t(lang, "projectsNote")}
+      </p>
       <div className="mb-5 rounded-[22px] bg-panel p-4">
         <input
           value={title}

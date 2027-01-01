@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { YbotLogo } from "@/components/logo";
 import { t, type Lang } from "@/lib/i18n";
 import { signupErrorMessage, signupOutcome } from "@/lib/signup";
 import { createClient } from "@/lib/supabase/client";
@@ -48,15 +49,17 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     });
     setPending(false);
     if (result.error) {
-      setError(result.error.message);
+      const message = result.error.message.toLowerCase();
+      setError(message.includes("invalid") || message.includes("credential") ? t(lang, "badLogin") : t(lang, "authFailed"));
       return;
     }
-    router.replace("/chat");
+    router.replace(mode === "up" ? "/onboarding" : "/chat");
     router.refresh();
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-ink px-5 pt-16 text-text">
+    <main className="mx-auto flex h-dvh w-full max-w-md flex-col overflow-auto bg-ink px-5 pb-[max(24px,var(--safe-bottom))] pt-[max(48px,var(--safe-top))] text-text">
+      <div className="mb-6 flex justify-center"><YbotLogo size={56} /></div>
       <h1 className="text-center text-[28px] font-semibold leading-9">
         {mode === "in" ? t(lang, "signInTitle") : t(lang, "signUpTitle")}
       </h1>

@@ -1,26 +1,79 @@
+import { z } from "zod";
 import { createClient } from "./supabase/client";
-import { defaultBots, extraBotPalette, type Bot, type BotId, type ChatRow, type MessageRow } from "./types";
+import {
+  defaultBots,
+  isMascotId,
+  mascotAccent,
+  mascotIds,
+  nextMascot,
+  type Bot,
+  type BotId,
+  type ChatRow,
+  type MascotId,
+  type MessageRow,
+} from "./types";
 
-export async function loadSettings() {
+const colleagueSchema = z.object({
+  id: z.string().optional(),
+  name: z.string().optional(),
+  role: z.string().optional(),
+  mascot: z.string().optional(),
+  pinned: z.boolean().optional(),
+});
+
+const settingsSchema = z.object({
+  language: z.string().nullable().optional(),
+  onboarded: z.boolean().nullable().optional(),
+  colleagues: z.array(colleagueSchema).optional(),
+});
+
+const chatSchema = z.object({
+  id: z.string(),
+  bot_id: z.string(),
+  title: z.string(),
+  pinned: z.boolean(),
+  updated_at: z.string(),
+});
+
+const messageSchema = z.object({
+  id: z.string(),
+  chat_id: z.string(),
+  role: z.enum(["user", "assistant", "system", "tool"]),
+  kind: z.string(),
+  content: z.string(),
+  payload: z.record(z.string(), z.unknown()).catch({}),
+  created_at: z.string(),
+});
+
+export type SettingsView = {
+  language?: string | null;
+  onboarded?: boolean | null;
+  colleagues?: z.infer<typeof colleagueSchema>[];
+};
+
+export async function loadSettings(): Promise<SettingsView | null> {
   const supabase = createClient();
   const { data } = await supabase.from("settings").select("*").maybeSingle();
-  return data as Record<string, unknown> | null;
+  const parsed = settingsSchema.safeParse(data);
+  return parsed.success ? parsed.data : null;
 }
 
-export function botsFromSettings(settings: Record<string, unknown> | null): Bot[] {
+export function botsFromSettings(settings: SettingsView | null): Bot[] {
   const fallback = defaultBots();
   const raw = settings?.colleagues;
-  if (!Array.isArray(raw) || raw.length === 0) return fallback;
-  return (raw as Record<string, unknown>[]).map((row, index) => {
-    const palette = extraBotPalette[index % extraBotPalette.length];
-    const base = fallback[0];
+  if (!raw || raw.length === 0) return fallback;
+  const used: MascotId[] = [];
+  return raw.map((row, index) => {
+    const requested = row.mascot && isMascotId(row.mascot) ? row.mascot : undefined;
+    const mascot = requested && !used.includes(requested) ? requested : index === 0 ? "celeste" : nextMascot(used);
+    used.push(mascot);
     return {
       id: String(row.id || (index === 0 ? "a" : `bot-${index}`)),
-      name: String(row.name || (index === 0 ? "Celeste" : `Бот ${index + 1}`)).slice(0, 24),
-      role: String(row.role || base.role).slice(0, 40),
-      accent: index === 0 ? base.accent : palette.accent,
-      icon: index === 0 ? base.icon : palette.icon,
-      pinned: true,
+      name: String(row.name || (index === 0 ? "Селеста" : `Бот ${index + 1}`)).slice(0, 24),
+      role: String(row.role || fallback[0].role).slice(0, 40),
+      accent: mascotAccent[mascot],
+      mascot,
+      pinned: row && "pinned" in row ? row.pinned !== false : true,
     };
   });
 }
@@ -31,7 +84,8 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
     id: bot.id,
     name: bot.name,
     role: bot.role,
-    accent: bot.id === "a" ? 4282220287 : 4294922147,
+    mascot: bot.mascot,
+    pinned: bot.pinned,
     notifications: true,
   }));
   const { data: userData } = await supabase.auth.getUser();
@@ -39,10 +93,10 @@ export async function saveBots(bots: Bot[], extra?: Record<string, unknown>) {
   await supabase.from("settings").update({ colleagues, ...extra }).eq("user_id", userData.user.id);
 }
 
-export async function listChats() {
+export async function listChats(): Promise<ChatRow[]> {
   const supabase = createClient();
   const { data } = await supabase.from("web_chats").select("*").order("updated_at", { ascending: false });
-  return (data ?? []) as ChatRow[];
+  return z.array(chatSchema).parse(data ?? []);
 }
 
 export async function createChat(botId: BotId, title: string) {
@@ -53,7 +107,7 @@ export async function createChat(botId: BotId, title: string) {
     .select("*")
     .single();
   if (error) throw error;
-  return data as ChatRow;
+  return chatSchema.parse(data);
 }
 
 export async function updateChat(id: string, patch: Partial<Pick<ChatRow, "title" | "pinned">>) {
@@ -66,14 +120,70 @@ export async function deleteChat(id: string) {
   await supabase.from("web_chats").delete().eq("id", id);
 }
 
-export async function listMessages(chatId: string) {
+export async function signStoredFile(path: string) {
+  if (!path) return "";
+  const supabase = createClient();
+  const { data } = await supabase.storage.from("ybot-files").createSignedUrl(path, 60 * 60 * 24);
+  return data?.signedUrl ?? "";
+}
+
+async function withFreshFiles(rows: MessageRow[]) {
+  return await Promise.all(rows.map(async (row) => {
+    const path = typeof row.payload.path === "string" ? row.payload.path : "";
+    if (!path) return row;
+    const url = await signStoredFile(path);
+    if (!url) return row;
+    return { ...row, payload: { ...row.payload, image: row.kind === "image" || String(row.payload.mime ?? "").startsWith("image/") ? url : row.payload.image, url } };
+  }));
+}
+
+export async function listMessages(chatId: string): Promise<MessageRow[]> {
   const supabase = createClient();
   const { data } = await supabase
     .from("web_messages")
     .select("*")
     .eq("chat_id", chatId)
     .order("created_at", { ascending: true });
-  return (data ?? []) as MessageRow[];
+  const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+  const emptyIds = rows.filter((row) => row.role === "assistant" && !row.content.trim() && typeof row.payload.image !== "string").map((row) => row.id);
+  if (emptyIds.length) await deleteMessages(emptyIds);
+  return rows.filter((row) => !emptyIds.includes(row.id));
+}
+
+export async function searchMessageChatIds(query: string): Promise<string[]> {
+  const needle = query.trim();
+  if (!needle) return [];
+  const supabase = createClient();
+  const { data } = await supabase.from("web_messages").select("chat_id").ilike("content", `%${needle}%`).limit(80);
+  return [...new Set((data ?? []).map((row: { chat_id: string }) => row.chat_id))];
+}
+
+export async function listLibraryMessages(): Promise<MessageRow[]> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("web_messages")
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
+  return rows.filter((row) => {
+    const saved = row.payload.saved === true;
+    return saved || row.kind === "image" || row.kind === "file";
+  });
+}
+
+export async function uploadUserFile(file: File) {
+  const supabase = createClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user) throw new Error("auth");
+  const ext = file.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+  const path = `${userData.user.id}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage.from("ybot-files").upload(path, file, {
+    contentType: file.type || "application/octet-stream",
+    upsert: false,
+  });
+  if (error) throw error;
+  return { path, url: await signStoredFile(path) };
 }
 
 export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
@@ -81,12 +191,12 @@ export async function addMessage(row: Omit<MessageRow, "id" | "created_at">) {
   const { data, error } = await supabase.from("web_messages").insert(row).select("*").single();
   if (error) throw error;
   await supabase.from("web_chats").update({ updated_at: new Date().toISOString() }).eq("id", row.chat_id);
-  return data as MessageRow;
+  return messageSchema.parse(data);
 }
 
-export async function updateMessage(id: string, content: string) {
+export async function updateMessage(id: string, content: string, payload?: Record<string, unknown>) {
   const supabase = createClient();
-  await supabase.from("web_messages").update({ content }).eq("id", id);
+  await supabase.from("web_messages").update(payload ? { content, payload } : { content }).eq("id", id);
 }
 
 export async function deleteMessages(ids: string[]) {
@@ -102,15 +212,43 @@ export async function askCloud(body: Record<string, unknown>, signal?: AbortSign
     body: JSON.stringify(body),
     signal,
   });
-  const json = await response.json().catch(() => ({}));
+  const json: unknown = await response.json().catch(() => null);
   return { status: response.status, json };
 }
+
+const streamEventSchema = z.object({
+  delta: z.string().optional(),
+  text: z.string().optional(),
+  done: z.boolean().optional(),
+  status: z.string().optional(),
+  error: z.string().optional(),
+  image: z.object({
+    prompt: z.string().optional(),
+    path: z.string().optional(),
+    url: z.string().optional(),
+    mime: z.string().optional(),
+    b64: z.string().optional(),
+  }).optional(),
+  question: z.object({
+    title: z.string(),
+    options: z.array(z.string()),
+  }).optional(),
+});
+
+export type StreamResult = {
+  status: number;
+  text: string;
+  error?: string;
+  image?: z.infer<typeof streamEventSchema>["image"];
+  question?: z.infer<typeof streamEventSchema>["question"];
+};
 
 export async function askCloudStream(
   body: Record<string, unknown>,
   signal: AbortSignal | undefined,
   onDelta: (text: string) => void,
-) {
+  onStatus?: (status: string) => void,
+): Promise<StreamResult> {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -119,13 +257,15 @@ export async function askCloudStream(
   });
   const type = response.headers.get("content-type") ?? "";
   if (!type.includes("text/event-stream") || !response.body) {
-    const json = await response.json().catch(() => ({}));
-    return { status: response.status, json, text: "" };
+    return { status: response.status, text: "" , error: "stream" };
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
+  let image: StreamResult["image"];
+  let question: StreamResult["question"];
+  let error = "";
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -136,25 +276,45 @@ export async function askCloudStream(
       const line = part.split("\n").find((item) => item.startsWith("data:"));
       if (!line) continue;
       try {
-        const event = JSON.parse(line.slice(5).trim());
-        if (typeof event.delta === "string") {
-          text += event.delta;
+        const parsed: unknown = JSON.parse(line.slice(5).trim());
+        const event = streamEventSchema.safeParse(parsed);
+        if (!event.success) continue;
+        if (event.data.delta) {
+          text += event.data.delta;
           onDelta(text);
         }
-        if (typeof event.text === "string" && event.done) text = event.text || text;
+        if (event.data.text && event.data.done) text = event.data.text || text;
+        if (event.data.status) onStatus?.(event.data.status);
+        if (event.data.image) image = event.data.image;
+        if (event.data.question) question = event.data.question;
+        if (event.data.error) error = event.data.error;
       } catch {
         // Ignore malformed proxy chunks.
       }
     }
   }
-  return { status: response.status, json: {}, text };
+  return { status: response.status, text, image, question, error: error || undefined };
 }
 
-export async function askVoice() {
+export async function askVoice(language: "ru" | "en") {
   const response = await fetch("/api/voice", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ language: "ru" }),
+    body: JSON.stringify({ language, web: true }),
   });
-  return { status: response.status, json: await response.json().catch(() => ({})) };
+  const json: unknown = await response.json().catch(() => null);
+  return { status: response.status, json };
 }
+
+export async function transcribeAudio(audio: string, mime: string, language: "ru" | "en") {
+  const response = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audio, mime, language }),
+  });
+  const json: unknown = await response.json().catch(() => null);
+  const parsed = z.object({ text: z.string() }).safeParse(json);
+  return { status: response.status, text: parsed.success ? parsed.data.text : "" };
+}
+
+export { mascotIds };

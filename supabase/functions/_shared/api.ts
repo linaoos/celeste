@@ -155,7 +155,7 @@ export function serve(voice: boolean) {
         : b.input;
       const body = voice
         ? {
-          expires_after: { seconds: 60 },
+          expires_after: { seconds: b.web === true ? 300 : 60 },
           session: { model: "grok-voice-latest" },
         }
         : {

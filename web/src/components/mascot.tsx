@@ -1,97 +1,133 @@
 "use client";
 
-import {
-  Cloud,
-  Heart,
-  Leaf,
-  Moon,
-  Sparkles,
-  Star,
-  Zap,
-  type LucideIcon,
-} from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useState } from "react";
+import { mascotAccent, type Bot, type MascotId } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { Bot } from "@/lib/types";
 
-const icons: Record<Bot["icon"], LucideIcon> = {
-  sparkles: Sparkles,
-  star: Star,
-  moon: Moon,
-  heart: Heart,
-  zap: Zap,
-  leaf: Leaf,
-};
+export type MascotMood = "idle" | "thinking" | "listening";
 
 export function Mascot({
   bot,
   size = 40,
-  star = false,
+  mood = "idle",
   className,
+  onTap,
 }: {
-  bot: Pick<Bot, "accent" | "icon" | "name">;
+  bot: Pick<Bot, "mascot" | "name">;
   size?: number;
-  star?: boolean;
+  mood?: MascotMood;
   className?: string;
+  onTap?: () => void;
 }) {
-  const Icon = icons[bot.icon] ?? Sparkles;
+  const reduce = useReducedMotion();
+  const [blink, setBlink] = useState(false);
+
+  useEffect(() => {
+    if (reduce) return;
+    let timer = 0;
+    const loop = () => {
+      timer = window.setTimeout(() => {
+        setBlink(true);
+        window.setTimeout(() => setBlink(false), 120);
+        loop();
+      }, 2800 + Math.random() * 2200);
+    };
+    loop();
+    return () => window.clearTimeout(timer);
+  }, [reduce]);
+
+  const glow = mascotAccent[bot.mascot];
+  const id = bot.mascot;
+
   return (
-    <span className={cn("relative inline-flex shrink-0", className)} style={{ width: size, height: size }}>
-      <span
-        className="grid h-full w-full place-items-center rounded-[32%] text-white"
-        style={{ background: bot.accent }}
-      >
-        <Icon size={Math.round(size * 0.48)} strokeWidth={2.2} />
-      </span>
-      <span className="absolute left-[28%] top-[38%] h-[10%] w-[10%] rounded-full bg-black/80" />
-      <span className="absolute right-[28%] top-[38%] h-[10%] w-[10%] rounded-full bg-black/80" />
-      {star && (
-        <span className="absolute -bottom-0.5 -right-0.5 grid h-4 w-4 place-items-center rounded-full bg-[#ff9f0a] text-black">
-          <Star size={10} fill="currentColor" />
-        </span>
+    <motion.div
+      role="img"
+      aria-label={bot.name}
+      onClick={onTap}
+      className={cn("relative inline-flex shrink-0 items-center justify-center", className)}
+      style={{ width: size, height: size }}
+      animate={
+        reduce
+          ? undefined
+          : mood === "thinking"
+            ? { scale: [1, 1.035, 1] }
+            : mood === "listening"
+              ? { y: [0, -2, 0], rotate: [-2.5, 2.5, -2.5] }
+              : { y: [0, -3, 0] }
+      }
+      transition={
+        reduce
+          ? undefined
+          : { duration: mood === "listening" ? 1.1 : mood === "thinking" ? 1.4 : 3.4, repeat: Infinity, ease: "easeInOut" }
+      }
+      whileTap={reduce ? undefined : { scale: 0.9 }}
+    >
+      <motion.span
+        className="absolute inset-[-10%] rounded-full blur-md"
+        style={{ background: glow }}
+        animate={reduce ? { opacity: mood === "thinking" ? 0.4 : 0.22 } : mood === "thinking" ? { opacity: [0.28, 0.62, 0.28] } : { opacity: 0.22 }}
+        transition={reduce || mood !== "thinking" ? undefined : { duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
+      />
+      {mood === "listening" && !reduce && (
+        <motion.span
+          className="absolute inset-[-16%] rounded-full border"
+          style={{ borderColor: glow }}
+          animate={{ scale: [1, 1.16], opacity: [0.65, 0] }}
+          transition={{ duration: 1.2, repeat: Infinity }}
+        />
       )}
-    </span>
+      <motion.span
+        className="relative block h-full w-full"
+        animate={reduce ? undefined : { scaleY: blink ? 0.94 : 1 }}
+        transition={{ duration: 0.08 }}
+      >
+        <picture>
+          <source
+            type="image/webp"
+            srcSet={`/mascots/${id}-64.webp 64w, /mascots/${id}-128.webp 128w, /mascots/${id}.webp 512w`}
+            sizes={`${size}px`}
+          />
+          <img
+            src={`/mascots/${id}.png`}
+            srcSet={`/mascots/${id}-64.png 64w, /mascots/${id}-128.png 128w, /mascots/${id}.png 512w`}
+            sizes={`${size}px`}
+            alt=""
+            width={size}
+            height={size}
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+        </picture>
+      </motion.span>
+    </motion.div>
   );
 }
 
-const welcomeBlobs: Array<{
-  icon: LucideIcon;
-  color: string;
-  className: string;
-  delay: string;
-  size: number;
-}> = [
-  { icon: Cloud, color: "#30d158", className: "left-[6%] top-[8%]", delay: "0s", size: 76 },
-  { icon: Heart, color: "#ff4fa3", className: "right-[8%] top-[10%]", delay: "0.5s", size: 70 },
-  { icon: Moon, color: "#bf5af2", className: "left-[5%] top-[32%]", delay: "1s", size: 64 },
-  { icon: Star, color: "#c4a484", className: "right-[6%] top-[34%]", delay: "0.2s", size: 62 },
-  { icon: Zap, color: "#ff9f0a", className: "left-[8%] top-[54%]", delay: "0.8s", size: 68 },
-  { icon: Leaf, color: "#0a84ff", className: "left-[12%] bottom-[22%]", delay: "1.3s", size: 66 },
-  { icon: Sparkles, color: "#ff453a", className: "right-[9%] bottom-[24%]", delay: "0.4s", size: 72 },
-  { icon: Star, color: "#64d2ff", className: "right-[20%] bottom-[16%]", delay: "1.6s", size: 48 },
+const welcomeCast: Array<{ mascot: MascotId; name: string; className: string; size: number }> = [
+  { mascot: "celeste", name: "Celeste", className: "left-[5%] top-[7%]", size: 96 },
+  { mascot: "mira", name: "Mira", className: "right-[6%] top-[9%]", size: 90 },
+  { mascot: "nova", name: "Nova", className: "left-[4%] top-[46%]", size: 74 },
+  { mascot: "sol", name: "Sol", className: "right-[4%] top-[48%]", size: 78 },
+  { mascot: "luna", name: "Luna", className: "left-[12%] bottom-[24%]", size: 76 },
+  { mascot: "vega", name: "Vega", className: "right-[10%] bottom-[22%]", size: 84 },
 ];
 
 export function WelcomeMascots() {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const update = () => setWide(window.innerWidth >= 900);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {welcomeBlobs.map((item) => {
-        const Icon = item.icon;
-        return (
-          <div
-            key={item.className}
-            className={cn("floaty absolute", item.className)}
-            style={{ animationDelay: item.delay }}
-          >
-            <span
-              className="relative grid place-items-center rounded-[34%] text-white shadow-lg"
-              style={{ width: item.size, height: item.size, background: item.color }}
-            >
-              <Icon size={Math.round(item.size * 0.42)} />
-              <span className="absolute left-[30%] top-[40%] h-1.5 w-1.5 rounded-full bg-black/75" />
-              <span className="absolute right-[30%] top-[40%] h-1.5 w-1.5 rounded-full bg-black/75" />
-            </span>
-          </div>
-        );
-      })}
+      {welcomeCast.map((item) => (
+        <div key={item.mascot} className={cn("absolute", item.className)}>
+          <Mascot bot={{ mascot: item.mascot, name: item.name }} size={wide ? Math.round(item.size * 1.45) : item.size} />
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,16 +1,18 @@
 "use client";
 
 import { Menu, MoreVertical, SquarePen } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { z } from "zod";
+import { BotSheet, botWithMascot } from "./bot-sheet";
 import { Composer } from "./composer";
-import { Mascot } from "./mascot";
-import { ArtifactPanel, Lightbox, MessageView } from "./message-view";
+import { Mascot, type MascotMood } from "./mascot";
+import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
 import { QuestionCard } from "./question-card";
 import { Sidebar } from "./sidebar";
 import {
   addMessage,
-  askCloud,
   askCloudStream,
   askVoice,
   botsFromSettings,
@@ -21,16 +23,31 @@ import {
   listMessages,
   loadSettings,
   saveBots,
+  transcribeAudio,
   updateChat,
   updateMessage,
+  uploadUserFile,
 } from "@/lib/data";
+import { chatTitleFrom, readAttachmentText } from "@/lib/files";
 import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { extraBotPalette, type BotId, type MessageRow } from "@/lib/types";
-import { createClient } from "@/lib/supabase/client";
+import { mascotAccent, nextMascot, type Bot, type BotId, type MascotId, type MessageRow } from "@/lib/types";
+import { blobToBase64, recordClip, VoiceSession, type VoicePhase } from "@/lib/voice";
+
+type VoiceNote =
+  | { kind: "idle" }
+  | { kind: "listening" }
+  | { kind: "unavailable" }
+  | { kind: "denied" }
+  | { kind: "timeout" }
+  | { kind: "empty" }
+  | { kind: "failed" };
+
+const voiceTicketSchema = z.object({ value: z.string().min(8) });
 
 export function AppShell({ preview = false }: { preview?: boolean }) {
   const router = useRouter();
+  const reduce = useReducedMotion();
   const state = useApp();
   const {
     lang, bots, activeBot, chats, messages, activeChat, question, busy,
@@ -40,10 +57,21 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const bot = bots.find((item) => item.id === activeBot) ?? bots[0];
   const scroller = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const [voiceNote, setVoiceNote] = useState("");
+  const partialRef = useRef("");
+  const speechRef = useRef<BrowserSpeech | null>(null);
+  const recordAbort = useRef<AbortController | null>(null);
+  const voiceRef = useRef<VoiceSession | null>(null);
+  const listenTimer = useRef(0);
+  const [ready, setReady] = useState(preview);
+  const [voiceNote, setVoiceNote] = useState<VoiceNote>({ kind: "idle" });
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [lightbox, setLightbox] = useState("");
   const [artifact, setArtifact] = useState("");
+  const [sheet, setSheet] = useState<"add" | "edit" | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const stamp = useSyncExternalStore(subscribeStamp, () => clientStamp(lang), () => "");
 
   useEffect(() => {
     setPreview(preview);
@@ -52,36 +80,59 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       return;
     }
     void boot();
+    return () => {
+      speechRef.current?.stop();
+      recordAbort.current?.abort();
+      voiceRef.current?.stop();
+      window.clearTimeout(listenTimer.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview]);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [messages, question]);
+  }, [messages, question, busy]);
 
   async function boot() {
     const settings = await loadSettings();
     if (settings?.language === "en" || settings?.language === "ru") setLang(settings.language);
     const nextBots = botsFromSettings(settings);
     setBots(nextBots);
-    if (settings && settings.onboarded === false) {
+    setActiveBot(nextBots[0]?.id ?? "a");
+    if (!settings || settings.onboarded !== true) {
       router.replace("/onboarding");
       return;
     }
     const rows = await listChats();
     setChats(rows);
-    const current = rows.find((row) => row.bot_id === activeBot) ?? rows[0];
+    const current = rows.find((row) => row.bot_id === (nextBots[0]?.id ?? "a")) ?? rows[0];
     if (current) {
       setActiveChat(current.id);
       setActiveBot(current.bot_id);
-      setMessages(await listMessages(current.id));
+      const loaded = await listMessages(current.id);
+      const currentBot = nextBots.find((item) => item.id === current.bot_id) ?? nextBots[0];
+      setMessages(await ensureGreeting(current.id, currentBot?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста"), loaded, settings?.language === "en" ? "en" : "ru"));
+    } else {
+      const first = nextBots[0];
+      const chat = await createChat(first?.id ?? "a", t(settings?.language === "en" ? "en" : "ru", "newChat"));
+      const hello = await addMessage({
+        chat_id: chat.id,
+        role: "assistant",
+        kind: "text",
+        content: t(settings?.language === "en" ? "en" : "ru", "greet", { name: first?.name ?? (settings?.language === "en" ? "Celeste" : "Селеста") }),
+        payload: {},
+      });
+      setChats([chat]);
+      setActiveChat(chat.id);
+      setMessages([hello]);
     }
+    setReady(true);
   }
 
   function seedPreview() {
     setBots([
-      { id: "a", name: "Celeste", role: "Помощник", accent: "#3aa0ff", icon: "sparkles", pinned: true },
-      { id: "b", name: "Вега", role: "Поиск и исследования", accent: "#ff4fa3", icon: "heart", pinned: true },
+      { id: "a", name: "Celeste", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
+      { id: "b", name: "Мира", role: "Поиск и исследования", accent: mascotAccent.mira, mascot: "mira", pinned: true },
     ]);
     setActiveBot("b");
     setChats([
@@ -90,58 +141,52 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     ]);
     setActiveChat("p2");
     setMessages([
-      msg("m1", "p2", "assistant", "text", t("ru", "greet", { name: "Вега" })),
+      msg("m1", "p2", "assistant", "text", t("ru", "greet", { name: "Мира" })),
       msg("m2", "p2", "user", "text", "Покажи короткий пример анимации"),
-      msg(
-        "m3",
-        "p2",
-        "assistant",
-        "text",
-        "Вот маленький пример:\n\n```html\n<!doctype html><html><body style=\"margin:0;background:#0b0d12;display:grid;place-items:center;height:100vh\"><div style=\"width:80px;height:80px;border-radius:24px;background:#3aa0ff;animation:p 1.2s infinite alternate\"></div><style>@keyframes p{to{transform:scale(1.2) rotate(12deg)}}</style></body></html>\n```",
-      ),
     ]);
     setQuestion({
       title: t("ru", "purposeAsk"),
-      options: [t("ru", "mail"), t("ru", "calendar"), t("ru", "research"), t("ru", "shopping"), t("ru", "code"), t("ru", "other")],
+      options: [t("ru", "mail"), t("ru", "calendar"), t("ru", "research"), t("ru", "other")],
       allowOther: true,
     });
+    setReady(true);
   }
 
-  async function openBot(id: BotId) {
+  function botById(id: BotId, list: Bot[] = bots) {
+    return list.find((item) => item.id === id) ?? list[0];
+  }
+
+  async function openBot(id: BotId, list: Bot[] = bots) {
     setActiveBot(id);
     setDrawer(false);
+    setVoiceNote({ kind: "idle" });
+    const current = botById(id, list);
     if (preview) {
       setQuestion(null);
-      setMessages([
-        msg("g", "p", "assistant", "text", t(lang, "greet", { name: bots.find((b) => b.id === id)?.name ?? "Celeste" })),
-        msg(
-          "m3",
-          "p",
-          "assistant",
-          "text",
-          "Вот маленький пример:\n\n```html\n<!doctype html><html><body style=\"margin:0;background:#0b0d12;display:grid;place-items:center;height:100vh\"><div style=\"width:80px;height:80px;border-radius:24px;background:#3aa0ff;animation:p 1.2s infinite alternate\"></div><style>@keyframes p{to{transform:scale(1.2) rotate(12deg)}}</style></body></html>\n```",
-        ),
-      ]);
+      setMessages([msg("g", "p", "assistant", "text", t(lang, "greet", { name: current.name }))]);
       return;
     }
     const existing = chats.find((chat) => chat.bot_id === id);
     if (existing) {
       setActiveChat(existing.id);
-      setMessages(await listMessages(existing.id));
+      const loaded = await listMessages(existing.id);
+      setMessages(await ensureGreeting(existing.id, current.name, loaded, lang));
     } else {
-      await newChat(id);
+      await newChat(id, list);
     }
   }
 
-  async function newChat(id: BotId = activeBot) {
+  async function newChat(id: BotId = activeBot, list: Bot[] = bots) {
     setDrawer(false);
     setQuestion(null);
-    const name = bots.find((item) => item.id === id)?.name ?? "Celeste";
+    setVoiceNote({ kind: "idle" });
+    const name = botById(id, list).name;
     if (preview) {
+      setActiveBot(id);
       setMessages([msg("n", "p", "assistant", "text", t(lang, "greet", { name }))]);
       return;
     }
-    const chat = await createChat(id, name);
+    const chat = await createChat(id, t(lang, "newChat"));
     const hello = await addMessage({
       chat_id: chat.id,
       role: "assistant",
@@ -159,10 +204,16 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     if (busy) return;
     const attached = file ?? pendingFile ?? undefined;
     setPendingFile(null);
+    if (!text.trim() && !attached) return;
     setBusy(true);
     setQuestion(null);
+    partialRef.current = "";
+    setVoiceNote({ kind: "idle" });
+    setStatus("");
     abortRef.current = new AbortController();
     try {
+      let fileText = "";
+      if (attached) fileText = await readAttachmentText(attached).catch(() => "");
       if (preview) {
         const userId = crypto.randomUUID();
         const replyId = crypto.randomUUID();
@@ -170,9 +221,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         if (attached?.type.startsWith("image/")) payload.image = await fileToDataUrl(attached);
         if (attached) payload.name = attached.name;
         setMessages((prev) => [...prev, { ...msg(userId, "p", "user", attached ? "file" : "text", text), payload }]);
-        const full = lang === "en"
-          ? "Preview reply: I saved that and can take the next step."
-          : "Предпросмотр: я сохранил запрос и могу сделать следующий шаг.";
+        const full = t(lang, "previewReply");
         setMessages((prev) => [...prev, msg(replyId, "p", "assistant", "text", "")]);
         for (let i = 1; i <= full.length; i += 3) {
           if (abortRef.current?.signal.aborted) break;
@@ -183,15 +232,41 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         return;
       }
       let chatId = activeChat;
+      const title = chatTitleFrom(text, t(lang, "newChat"));
       if (!chatId) {
-        const chat = await createChat(activeBot, text.slice(0, 48));
+        const chat = await createChat(activeBot, t(lang, "newChat"));
         chatId = chat.id;
         setActiveChat(chatId);
+        const hello = await addMessage({
+          chat_id: chatId,
+          role: "assistant",
+          kind: "text",
+          content: t(lang, "greet", { name: bot.name }),
+          payload: {},
+        });
+        setMessages((prev) => (prev.length ? prev : [hello]));
+      }
+      if (chatId) {
+        const chat = chats.find((item) => item.id === chatId);
+        const generic = !chat || chat.title === bot.name || chat.title === t(lang, "newChat") || chat.title === "";
+        const hasUser = messages.some((item) => item.role === "user");
+        if (generic && !hasUser) {
+          await updateChat(chatId, { title });
+          setChats(chats.map((item) => (item.id === chatId ? { ...item, title } : item)));
+        }
       }
       const payload: Record<string, unknown> = {};
       if (attached) {
         payload.name = attached.name;
-        if (attached.type.startsWith("image/")) payload.image = await fileToDataUrl(attached);
+        payload.mime = attached.type;
+        try {
+          const stored = await uploadUserFile(attached);
+          payload.path = stored.path;
+          payload.url = stored.url;
+          if (attached.type.startsWith("image/")) payload.image = stored.url;
+        } catch {
+          if (attached.type.startsWith("image/")) payload.image = await fileToDataUrl(attached);
+        }
       }
       const user = await addMessage({
         chat_id: chatId,
@@ -201,14 +276,22 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         payload,
       });
       setMessages((prev) => [...prev, user]);
-      await runTurn(chatId, text, attached, abortRef.current.signal);
+      const prompt = fileText ? `${text}\n\nФайл ${attached?.name}:\n${fileText}` : text;
+      await runTurn(chatId, prompt, attached, abortRef.current.signal);
       setChats(await listChats());
     } catch (error) {
-      if ((error as { name?: string }).name !== "AbortError") {
+      const aborted = error instanceof DOMException && error.name === "AbortError";
+      if (aborted && activeChat) {
+        const partial = partialRef.current.trim();
+        setMessages((prev) => prev.filter((item) => item.kind !== "stream"));
+        if (partial) await push(activeChat, "assistant", partial);
+        else await push(activeChat, "system", t(lang, "stopped"));
+      } else if (!aborted) {
         setMessages((prev) => [...prev, msg(crypto.randomUUID(), activeChat ?? "x", "system", "text", t(lang, "chatError"))]);
       }
     } finally {
       setBusy(false);
+      setStatus("");
     }
   }
 
@@ -225,127 +308,107 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       colleague: bot.name,
       role: bot.role,
       image,
+      protocol: 2,
     }, signal, (partial) => {
+      partialRef.current = partial;
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last?.role === "assistant" && last.kind === "stream") {
           return prev.map((item) => (item.id === last.id ? { ...item, content: partial } : item));
         }
-        return [...prev.filter((item) => item.kind !== "stream" && (item.kind !== "status" || item.role !== "tool")), msg(crypto.randomUUID(), chatId, "assistant", "stream", partial)];
+        return [...prev.filter((item) => item.kind !== "stream"), msg(crypto.randomUUID(), chatId, "assistant", "stream", partial)];
       });
+    }, (next) => {
+      if (next === "drawing") setStatus(t(lang, "drawing"));
     });
-    if (streamed.status < 400 && streamed.text) {
-      await push(chatId, "assistant", streamed.text);
-      return;
-    }
-    if (streamed.status === 403) {
-      await push(chatId, "system", t(lang, "ownerOnly"));
-      return;
-    }
-
-    let input = history;
-    for (let step = 0; step < 4; step++) {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const tool = await addMessage({ chat_id: chatId, role: "tool", kind: "status", content: t(lang, "thinking"), payload: {} });
-      setMessages((prev) => [...prev, tool]);
-      const { status, json } = await askCloud({
-        input,
-        language: lang,
-        limit: 40,
-        core: true,
-        screen: false,
-        colleague: bot.name,
-        colleague_id: bot.id === "b" ? "b" : "a",
-        role: bot.role,
-        image,
-      }, signal);
-      image = "";
-      if (status === 403) {
-        await push(chatId, "system", t(lang, "ownerOnly"));
-        return;
-      }
-      if (status >= 400) {
+    setMessages((prev) => prev.filter((item) => item.kind !== "stream"));
+    if (streamed.image) {
+      const url = streamed.image.url || (streamed.image.b64 ? `data:${streamed.image.mime || "image/jpeg"};base64,${streamed.image.b64}` : "");
+      if (!url) {
         await push(chatId, "system", t(lang, "chatError"));
         return;
       }
-      const name = String(json.name ?? "");
-      const args = (json.args ?? {}) as Record<string, string>;
-      if (name === "speak" || (!name && args.text)) {
-        await push(chatId, "assistant", args.text || String(json.text ?? ""));
-        return;
-      }
-      if (name === "show_card") {
-        await push(chatId, "assistant", `${args.title}\n${args.markdown}`, "card");
-        return;
-      }
-      if (name === "ask_user") {
-        setQuestion({ title: args.question || t(lang, "purposeAsk"), options: [t(lang, "other")], allowOther: true });
-        await push(chatId, "assistant", args.question || "");
-        return;
-      }
-      if (name === "web_search") {
-        const search = await askCloud({ search: args.query || text, language: lang }, signal);
-        input = `${history}\nsearch: ${search.json?.args?.text ?? ""}`;
-        continue;
-      }
-      if (name === "remember" && args.text) {
-        const supabase = createClient();
-        await supabase.from("memories").insert({ content: args.text.slice(0, 300) });
-        await push(chatId, "tool", args.text, "status");
-        return;
-      }
-      if (name === "show_visual") {
-        await push(chatId, "assistant", `${args.title}\n${args.spec}`, "card");
-        return;
-      }
-      if (name === "generate_image") {
-        const drawn = await askCloud({ draw: args.prompt || text, language: lang }, signal);
-        if (drawn.json?.b64) {
-          const row = await addMessage({
-            chat_id: chatId,
-            role: "assistant",
-            kind: "image",
-            content: args.prompt || text,
-            payload: { image: `data:${drawn.json.mime || "image/jpeg"};base64,${drawn.json.b64}` },
-          });
-          setMessages((prev) => [...prev.filter((item) => item.kind !== "stream" && (item.kind !== "status" || item.role !== "tool")), row]);
-          return;
-        }
-      }
-      await push(chatId, "system", t(lang, "phoneOnly"));
+      const row = await addMessage({
+        chat_id: chatId,
+        role: "assistant",
+        kind: "image",
+        content: streamed.image.prompt || text,
+        payload: { image: url, url, path: streamed.image.path || "", mime: streamed.image.mime || "image/jpeg" },
+      });
+      setMessages((prev) => [...prev, row]);
       return;
     }
+    if (streamed.question) {
+      const options = streamed.question.options.includes(t(lang, "other"))
+        ? streamed.question.options
+        : [...streamed.question.options, t(lang, "other")];
+      await push(chatId, "assistant", streamed.question.title);
+      setBusy(false);
+      setQuestion({ title: streamed.question.title, options, allowOther: true });
+      return;
+    }
+    if (streamed.status < 400 && streamed.text.trim()) {
+      await push(chatId, "assistant", streamed.text.trim());
+      return;
+    }
+    await push(chatId, "system", t(lang, "chatError"));
   }
 
   async function push(chatId: string, role: MessageRow["role"], content: string, kind = "text") {
+    if (!content.trim()) return;
     const row = await addMessage({ chat_id: chatId, role, kind, content, payload: {} });
-    setMessages((prev) => [...prev.filter((item) => item.kind !== "stream" && (item.kind !== "status" || item.role !== "tool")), row]);
+    setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
   }
 
-  async function renameActive() {
-    const next = window.prompt(t(lang, "nameAsk"), bot.name)?.trim();
-    if (!next) return;
-    const updated = bots.map((item) => (item.id === bot.id ? { ...item, name: next.slice(0, 24) } : item));
+  async function saveBotEdit(next: { name: string; mascot: MascotId }) {
+    const updated = bots.map((item) => (item.id === bot.id ? botWithMascot({ ...item, name: next.name }, next.mascot) : item));
+    setBots(updated);
+    setSheet(null);
+    if (!preview) await saveBots(updated);
+    const greeting = messages.find((item) => item.role === "assistant" && /^Привет! Я |^Hi! I'm /.test(item.content));
+    if (greeting && activeChat) {
+      const content = t(lang, "greet", { name: next.name });
+      setMessages((prev) => prev.map((item) => (item.id === greeting.id ? { ...item, content } : item)));
+      if (!preview) await updateMessage(greeting.id, content);
+    }
+  }
+
+  async function addBot(next: { name: string; mascot: MascotId }) {
+    const created: Bot = {
+      id: `bot-${crypto.randomUUID().slice(0, 8)}`,
+      name: next.name,
+      role: "Помощник",
+      accent: mascotAccent[next.mascot],
+      mascot: next.mascot,
+      pinned: true,
+    };
+    const list = [...bots, created];
+    setBots(list);
+    setSheet(null);
+    if (!preview) await saveBots(list);
+    await openBot(created.id, list);
+  }
+
+  async function togglePin(id: string) {
+    const updated = bots.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item));
     setBots(updated);
     if (!preview) await saveBots(updated);
-    const line = `${t(lang, "renamed")} ${next}`;
-    if (preview) {
-      setMessages((prev) => [...prev, msg(crypto.randomUUID(), "p", "system", "text", line), msg(crypto.randomUUID(), "p", "tool", "status", t(lang, "updatingProfile"))]);
-      return;
-    }
-    if (activeChat) {
-      await push(activeChat, "tool", t(lang, "updatingProfile"), "status");
-      await push(activeChat, "system", line);
-    }
   }
 
-  async function editUser(item: MessageRow) {
+  async function removeBot(id: string) {
+    if (bots.length < 2) return;
+    const updated = bots.filter((item) => item.id !== id);
+    setBots(updated);
+    if (!preview) await saveBots(updated);
+    if (activeBot === id) await openBot(updated[0].id, updated);
+  }
+
+  async function commitEdit(item: MessageRow, next: string) {
+    setEditingId(null);
     if (busy) {
       abortRef.current?.abort();
       setBusy(false);
     }
-    const next = window.prompt(t(lang, "edit"), item.content)?.trim();
-    if (!next) return;
     const index = messages.findIndex((row) => row.id === item.id);
     const tail = messages.slice(index);
     if (preview) {
@@ -390,34 +453,159 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
   }
 
-  async function addBot() {
-    const name = window.prompt(t(lang, "addBot"), "Нова")?.trim();
-    if (!name) return;
-    const palette = extraBotPalette[bots.length % extraBotPalette.length];
-    const next = [
-      ...bots,
-      { id: `bot-${crypto.randomUUID().slice(0, 8)}`, name: name.slice(0, 24), role: "Помощник", accent: palette.accent, icon: palette.icon, pinned: true },
-    ];
-    setBots(next);
-    if (!preview) await saveBots(next);
-    await openBot(next[next.length - 1].id);
+  async function saveMessage(item: MessageRow) {
+    const payload = { ...item.payload, saved: true };
+    setMessages((prev) => prev.map((row) => (row.id === item.id ? { ...row, payload } : row)));
+    if (!preview) await updateMessage(item.id, item.content, payload);
   }
 
-  const stamp = useMemo(() => {
-    const now = new Date();
-    return `${t(lang, "today")} ${now.toLocaleTimeString(lang === "en" ? "en-US" : "ru-RU", { hour: "numeric", minute: "2-digit" })}`;
-  }, [lang]);
+  function stopDictation() {
+    window.clearTimeout(listenTimer.current);
+    speechRef.current?.stop();
+    recordAbort.current?.abort();
+  }
+
+  function startDictation() {
+    if (voiceNote.kind === "listening") {
+      stopDictation();
+      return;
+    }
+    setVoiceNote({ kind: "listening" });
+    listenTimer.current = window.setTimeout(() => {
+      stopDictation();
+      setVoiceNote({ kind: "timeout" });
+    }, 12000);
+
+    const Speech = window.webkitSpeechRecognition ?? window.SpeechRecognition;
+    if (Speech) {
+      const rec = new Speech();
+      speechRef.current = rec;
+      rec.lang = lang === "en" ? "en-US" : "ru-RU";
+      rec.onresult = (event) => {
+        const text = event.results[0]?.[0]?.transcript?.trim();
+        window.clearTimeout(listenTimer.current);
+        setVoiceNote({ kind: "idle" });
+        if (text) void send(text);
+        else setVoiceNote({ kind: "empty" });
+      };
+      rec.onerror = (event) => {
+        window.clearTimeout(listenTimer.current);
+        const code = event?.error ?? "";
+        if (code === "not-allowed" || code === "service-not-allowed") setVoiceNote({ kind: "denied" });
+        else if (code === "aborted") setVoiceNote({ kind: "idle" });
+        else if (code === "no-speech") setVoiceNote({ kind: "timeout" });
+        else setVoiceNote({ kind: "failed" });
+      };
+      rec.onend = () => {
+        setVoiceNote((current) => (current.kind === "listening" ? { kind: "idle" } : current));
+      };
+      try {
+        rec.start();
+      } catch {
+        setVoiceNote({ kind: "failed" });
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      window.clearTimeout(listenTimer.current);
+      setVoiceNote({ kind: "unavailable" });
+      return;
+    }
+    const abort = new AbortController();
+    recordAbort.current = abort;
+    void recordClip(12000, abort.signal)
+      .then(async (blob) => {
+        window.clearTimeout(listenTimer.current);
+        if (blob.size < 32) {
+          setVoiceNote({ kind: "empty" });
+          return;
+        }
+        const audio = await blobToBase64(blob);
+        const result = await transcribeAudio(audio, blob.type || "audio/webm", lang);
+        if (result.text) {
+          setVoiceNote({ kind: "idle" });
+          void send(result.text);
+        } else {
+          setVoiceNote({ kind: "empty" });
+        }
+      })
+      .catch((error: unknown) => {
+        window.clearTimeout(listenTimer.current);
+        const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
+        setVoiceNote({ kind: denied ? "denied" : "failed" });
+      });
+  }
+
+  async function startVoice() {
+    setVoiceNote({ kind: "idle" });
+    if (voicePhase !== "idle" && voicePhase !== "failed") {
+      voiceRef.current?.stop();
+      voiceRef.current = null;
+      setVoicePhase("idle");
+      return;
+    }
+    if (preview) {
+      setVoicePhase("listening");
+      return;
+    }
+    setVoicePhase("connecting");
+    try {
+      const ticket = await askVoice(lang);
+      const parsed = voiceTicketSchema.safeParse(ticket.json);
+      if (ticket.status >= 400 || !parsed.success) {
+        setVoicePhase("failed");
+        return;
+      }
+      const session = new VoiceSession({
+        onPhase: setVoicePhase,
+        onUserText: (text) => {
+          if (!activeChat) return;
+          void addMessage({ chat_id: activeChat, role: "user", kind: "text", content: text, payload: {} }).then((row) => {
+            setMessages((prev) => [...prev, row]);
+          });
+        },
+        onAssistantText: (text) => {
+          if (!activeChat) return;
+          void addMessage({ chat_id: activeChat, role: "assistant", kind: "text", content: text, payload: {} }).then((row) => {
+            setMessages((prev) => [...prev, row]);
+          });
+        },
+      });
+      voiceRef.current = session;
+      const instructions = lang === "en"
+        ? `You are ${bot.name}, a voice assistant in Ybot. Reply briefly in English only.`
+        : `Ты ${bot.name}, голосовой помощник в Ybot. Отвечай коротко и только по-русски.`;
+      await session.start(parsed.data.value, instructions);
+    } catch (error) {
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      setVoicePhase("failed");
+      setVoiceNote({ kind: denied ? "denied" : "failed" });
+    }
+  }
+
+  const mood: MascotMood = voicePhase === "listening" || voiceNote.kind === "listening"
+    ? "listening"
+    : busy || voicePhase === "speaking" || voicePhase === "connecting"
+      ? "thinking"
+      : "idle";
+  const streaming = messages.some((item) => item.kind === "stream");
+  const visible = messages.filter(isVisibleMessage);
+
+  if (!ready) {
+    return <div className="grid h-dvh place-items-center bg-ink text-mute">{t(lang, "thinking")}</div>;
+  }
 
   return (
-    <div className="flex min-h-dvh bg-ink text-text">
+    <div className="flex h-dvh overflow-hidden bg-ink text-text">
       <Sidebar
         onNewChat={() => void newChat()}
         onPickBot={(id) => void openBot(id)}
-        onAddBot={() => void addBot()}
-        onRenameChat={(id) => {
-          const chat = chats.find((item) => item.id === id);
-          const title = window.prompt(t(lang, "renameChat"), chat?.title ?? "")?.trim();
-          if (!title) return;
+        onAddBot={() => {
+          setDrawer(false);
+          setSheet("add");
+        }}
+        onRenameChat={(id, title) => {
           setChats(chats.map((item) => (item.id === id ? { ...item, title } : item)));
           if (!preview) void updateChat(id, { title });
         }}
@@ -437,8 +625,10 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           setDrawer(false);
           if (!preview) void listMessages(id).then(setMessages);
         }}
+        onTogglePin={(id) => void togglePin(id)}
+        onDeleteBot={(id) => void removeBot(id)}
       />
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col pt-[var(--safe-top)]">
         {preview && (
           <div className="bg-blue/20 px-4 py-2 text-center text-[13px]">{t(lang, "previewBanner")}</div>
         )}
@@ -447,70 +637,168 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
             <Menu size={18} />
           </button>
           <div className="flex flex-1 flex-col items-center">
-            <Mascot bot={bot} size={44} />
-            <button type="button" onClick={() => void renameActive()} className="mt-1 rounded-full bg-panel px-3 py-0.5 text-[13px]">
+            <Mascot bot={bot} size={52} mood={mood} />
+            <button type="button" onClick={() => setSheet("edit")} className="mt-1 rounded-full bg-panel px-3 py-0.5 text-[13px]" data-testid="bot-name">
               {bot.name}
             </button>
           </div>
-          <button type="button" onClick={() => void renameActive()} className="grid h-10 w-10 place-items-center rounded-full bg-panel" aria-label="more">
+          <button type="button" onClick={() => setSheet("edit")} className="grid h-10 w-10 place-items-center rounded-full bg-panel" aria-label="more">
             <MoreVertical size={18} />
           </button>
           <button type="button" onClick={() => void newChat()} className="grid h-10 w-10 place-items-center rounded-full bg-panel" aria-label={t(lang, "newChat")}>
             <SquarePen size={18} />
           </button>
         </header>
-        <div className="px-4 text-center text-[13px] text-mute">{stamp}</div>
-        <div ref={scroller} className="mx-auto flex w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4">
-          {messages.map((item) => (
+        <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
+        <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
+          {visible.filter((item) => !(question && item.role === "assistant" && item.content === question.title)).map((item) => (
             <MessageView
               key={item.id}
               lang={lang}
               item={item}
-              onEdit={(row) => void editUser(row)}
+              editing={editingId === item.id}
+              onEdit={(row) => setEditingId(row.id)}
+              onSaveEdit={(row, text) => void commitEdit(row, text)}
+              onCancelEdit={() => setEditingId(null)}
               onRegenerate={(row) => void regenerate(row)}
+              onSave={(row) => void saveMessage(row)}
               onPreview={setArtifact}
               onImage={setLightbox}
             />
           ))}
+          {busy && !streaming && (
+            <div className="flex items-center gap-1.5 px-1" aria-label={status || t(lang, "thinking")}>
+              {[0, 1, 2].map((index) => (
+                <motion.span
+                  key={index}
+                  className="h-2 w-2 rounded-full bg-mute"
+                  animate={reduce ? undefined : { opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+                  transition={{ duration: 0.9, repeat: Infinity, delay: index * 0.12 }}
+                />
+              ))}
+              {status && <span className="ml-2 text-[13px] text-mute">{status}</span>}
+            </div>
+          )}
           {question && (
             <QuestionCard
+              key={question.title}
               lang={lang}
               question={question}
               onClose={() => setQuestion(null)}
               onPick={(value) => {
                 setQuestion(null);
-                void send(value === t(lang, "other") ? t(lang, "other") : value);
+                void send(value);
               }}
             />
           )}
-          {voiceNote && <p className="text-center text-[13px] text-mute">{voiceNote}</p>}
+          {voiceNote.kind !== "idle" && <p className="text-center text-[13px] text-mute">{voiceNoteText(voiceNote, lang)}</p>}
         </div>
+        {voicePhase !== "idle" && (
+          <div className="mx-auto mb-2 flex w-[min(100%-24px,42rem)] items-center gap-3 rounded-[22px] bg-panel px-4 py-3" data-testid="voice-panel">
+            <Mascot bot={bot} size={44} mood={voicePhase === "speaking" ? "thinking" : "listening"} />
+            <div className="min-w-0 flex-1 text-[14px]">
+              {voicePhase === "speaking" ? t(lang, "speaking") : voicePhase === "failed" ? t(lang, "voiceFail") : t(lang, "listening")}
+            </div>
+            <button type="button" onClick={() => void startVoice()} className="rounded-full bg-white px-3 py-1.5 text-[13px] text-black">
+              {t(lang, "endVoice")}
+            </button>
+          </div>
+        )}
         <Composer
           lang={lang}
-          placeholder={messages.length ? t(lang, "composerAsk") : t(lang, "composer")}
+          placeholder={t(lang, "composerAsk", { name: bot.name })}
           accent={bot.accent}
           disabled={busy}
           busy={busy}
+          listening={voiceNote.kind === "listening"}
           pendingFile={pendingFile}
           onSend={(text, file) => void send(text, file)}
           onAttach={(file) => setPendingFile(file)}
-          onMic={() => dictate((text) => void send(text), lang, setVoiceNote)}
+          onClearFile={() => setPendingFile(null)}
+          onInteract={() => setVoiceNote({ kind: "idle" })}
+          onMic={() => startDictation()}
           onStop={() => abortRef.current?.abort()}
-          onVoice={() => {
-            if (preview) {
-              setVoiceNote(t(lang, "voiceSoon"));
-              return;
-            }
-            void askVoice().then((result) => {
-              setVoiceNote(result.status < 400 && result.json?.value ? t(lang, "voiceSoon") : t(lang, "voiceFail"));
-            });
-          }}
+          onVoice={() => void startVoice()}
         />
       </section>
-      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} />}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} downloadLabel={t(lang, "download")} />}
       {artifact && <ArtifactPanel lang={lang} code={artifact} onClose={() => setArtifact("")} />}
+      {sheet === "add" && (
+        <BotSheet
+          lang={lang}
+          title={t(lang, "addBot")}
+          initialName="Нова"
+          initialMascot={nextMascot(bots.map((item) => item.mascot))}
+          onClose={() => setSheet(null)}
+          onSave={(next) => void addBot(next)}
+        />
+      )}
+      {sheet === "edit" && (
+        <BotSheet
+          lang={lang}
+          title={t(lang, "nameAsk")}
+          initialName={bot.name}
+          initialMascot={bot.mascot}
+          onClose={() => setSheet(null)}
+          onSave={(next) => void saveBotEdit(next)}
+        />
+      )}
     </div>
   );
+}
+
+let cachedStamp = "";
+
+function subscribeStamp() {
+  return () => undefined;
+}
+
+function clientStamp(lang: "ru" | "en") {
+  if (!cachedStamp) {
+    const now = new Date();
+    cachedStamp = `${t(lang, "today")} ${now.toLocaleTimeString(lang === "en" ? "en-US" : "ru-RU", { hour: "numeric", minute: "2-digit" })}`;
+  }
+  return cachedStamp;
+}
+
+async function ensureGreeting(
+  chatId: string,
+  name: string,
+  rows: MessageRow[],
+  lang: "ru" | "en",
+) {
+  if (rows.some((row) => row.role === "assistant" && row.content.trim())) return rows;
+  const hello = await addMessage({
+    chat_id: chatId,
+    role: "assistant",
+    kind: "text",
+    content: t(lang, "greet", { name }),
+    payload: {},
+  });
+  return [hello, ...rows];
+}
+
+function voiceNoteText(note: VoiceNote, lang: "ru" | "en") {
+  switch (note.kind) {
+    case "idle":
+      return "";
+    case "listening":
+      return t(lang, "listening");
+    case "unavailable":
+      return t(lang, "micUnavailable");
+    case "denied":
+      return t(lang, "micDenied");
+    case "timeout":
+      return t(lang, "micTimeout");
+    case "empty":
+      return t(lang, "micEmpty");
+    case "failed":
+      return t(lang, "dictationFail");
+    default: {
+      const exhaustive: never = note;
+      return exhaustive;
+    }
+  }
 }
 
 function msg(
@@ -542,25 +830,18 @@ async function fileToDataUrl(file: File) {
   });
 }
 
-function dictate(onText: (text: string) => void, lang: "ru" | "en", setNote: (text: string) => void) {
-  const Speech = (window as unknown as { webkitSpeechRecognition?: new () => BrowserSpeech }).webkitSpeechRecognition
-    ?? (window as unknown as { SpeechRecognition?: new () => BrowserSpeech }).SpeechRecognition;
-  if (!Speech) {
-    setNote(t(lang, "listening"));
-    return;
-  }
-  const rec = new Speech();
-  rec.lang = lang === "en" ? "en-US" : "ru-RU";
-  rec.onresult = (event) => {
-    const text = event.results[0]?.[0]?.transcript;
-    if (text) onText(text);
-  };
-  rec.start();
-  setNote(t(lang, "listening"));
-}
-
 type BrowserSpeech = {
   lang: string;
   onresult: ((event: { results: { [index: number]: { [index: number]: { transcript: string } } } }) => void) | null;
+  onerror: ((event?: { error?: string }) => void) | null;
+  onend: (() => void) | null;
   start: () => void;
+  stop: () => void;
 };
+
+declare global {
+  interface Window {
+    webkitSpeechRecognition?: new () => BrowserSpeech;
+    SpeechRecognition?: new () => BrowserSpeech;
+  }
+}
