@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Clock3, Folder, Pencil, Plus, Search, Sparkles, SquarePen, Trash2 } from "lucide-react";
+import { BookOpen, Clock3, Folder, Pencil, Plus, Search, SquarePen, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Mascot } from "./mascot";
 import { YbotLogo } from "./logo";
@@ -80,16 +80,6 @@ export function Sidebar({
             {t(lang, "addBot")}
           </button>
         </nav>
-        <div className="mt-4 flex items-center gap-3 rounded-full bg-blue px-4 py-3">
-          <Sparkles size={18} />
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold">{t(lang, "premium")}</div>
-            <div className="truncate text-[12px] text-white/80">{t(lang, "premiumHint")}</div>
-          </div>
-          <span className="rounded-full bg-white px-3 py-1 text-[13px] font-medium text-blue">
-            {t(lang, "upgrade")}
-          </span>
-        </div>
         <div className="mt-6 text-[22px] font-semibold">{t(lang, "pinned")}</div>
         <div className="mt-2 flex flex-col gap-2">
           {pinned.map((bot) => (

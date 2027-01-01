@@ -24,7 +24,7 @@ This note records the products and repositories reviewed, then the stack chosen 
 - **shadcn-style primitives** (`clsx` + `tailwind-merge`, Radix-like local components). Vercel Chatbot and assistant-ui both sit on this pattern. The screenshot chrome is custom, so the app owns the visual components and keeps the utility helpers.
 - **Supabase JS + `@supabase/ssr`.** Auth already lives in this project (email). Kortix uses the same pairing. The browser talks to PostgREST with the user JWT; RLS stays `auth.uid()`.
 - **Existing `celeste-chat` Edge Function.** Chat stays on the owner-gated function already deployed for Android. The live function is request/response JSON (`speak`, `show_card`, `ask_user`, `web_search`, …), not an AI SDK token stream. The web client therefore runs a short tool loop and shows tool-activity lines. Token streaming is not available without changing that function.
-- **Same-origin `/api/chat` and `/api/voice` proxies.** The deployed function answers `OPTIONS` with 405 and no CORS headers, so the browser cannot call it directly. The Next.js route forwards the user access token. The function still checks `CELESTE_OWNER_ID`.
+- **Same-origin `/api/chat` and `/api/voice` proxies.** The deployed function answers `OPTIONS` with 405 and no CORS headers, so the browser cannot call it directly. The Next.js route forwards the user access token. The functions verify that the caller is a signed-in user. The owner removed the `CELESTE_OWNER_ID` comparison on purpose for private testing.
 - **Zustand** for drawer, active bot, and composer state, as in LobeHub, Kortix, and OpenHands.
 - **Russian default copy, English dictionary ready.** Matches the Android `settings.language` field.
 

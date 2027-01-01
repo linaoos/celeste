@@ -13,9 +13,8 @@ Deno.serve(async (req) => {
     });
     if (!auth.ok) return reply({}, 401);
     const user = await auth.json();
-    if (!user.id || user.id !== env("CELESTE_OWNER_ID")) {
-      return reply({ error: "owner only" }, 403);
-    }
+    // Owner removed the CELESTE_OWNER_ID check on purpose for private testing.
+    if (!user.id) return reply({}, 401);
     const key = env("GROK_API_KEY");
     if (!key) return reply({ error: "not configured" }, 503);
     const raw = await req.text();

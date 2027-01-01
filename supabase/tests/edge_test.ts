@@ -1,17 +1,17 @@
 import { serve } from "../functions/_shared/api.ts";
 
 // Exercise the actual handler without listening on a port or using credentials.
-Deno.test("owner gate, token and tool response", async () => {
+Deno.test("signed-in user, token and tool response", async () => {
   let handler!: (req: Request) => Promise<Response>;
   const original = Deno.serve;
   const network = globalThis.fetch;
   const values = new Map<string, string>([
     ["SUPABASE_URL", "https://auth.invalid"],
-    ["CELESTE_OWNER_ID", "fixture"],
+    ["SUPABASE_ANON_KEY", "anon"],
     ["GROK_API_KEY", "test-only"],
   ]);
   const env = Deno.env.get;
-  let identity = "other";
+  let identity = "";
   let upstream = 0;
   const check = (ok: boolean) => {
     if (!ok) throw Error("unexpected response");
@@ -25,7 +25,7 @@ Deno.test("owner gate, token and tool response", async () => {
     });
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith("/auth/v1/user")) {
-        return Response.json({ id: identity });
+        return Response.json(identity ? { id: identity } : {});
       }
       upstream++;
       const payload = JSON.parse(String(init?.body));
@@ -38,11 +38,14 @@ Deno.test("owner gate, token and tool response", async () => {
           output: [{ content: [{ text: "test result" }] }],
         });
       }
+      const names = payload.tools.map((t: { name: string }) => t.name);
+      check(names.includes("show_visual"));
+      check(names.includes("open_app"));
       return Response.json({
         output: [{
           type: "function_call",
-          name: "get_screen",
-          arguments: "{}",
+          name: "speak",
+          arguments: "{\"text\":\"ok\"}",
         }],
       });
     };
@@ -59,13 +62,14 @@ Deno.test("owner gate, token and tool response", async () => {
       (await handler(new Request("https://edge.invalid", { method: "POST" })))
         .status === 401,
     );
-    check((await post({})).status === 403);
+    check((await post({})).status === 401);
     check(upstream === 0);
-    identity = "fixture";
-    const ticket = await (await post({})).json();
-    check(ticket.tools.length === 11 && ticket.value === "fixture");
+    identity = "friend";
+    const ticket = await (await post({ core: true, screen: true, colleague_id: "a" })).json();
+    check(ticket.value === "fixture");
+    check(ticket.tools.some((t: { name: string }) => t.name === "open_app"));
     serve(false);
-    check((await (await post({ input: "test" })).json()).name === "get_screen");
+    check((await (await post({ core: true, input: "test", screen: true, colleague_id: "a" })).json()).name === "speak");
     check(
       (await (await post({ search: "test" })).json()).args.text ===
         "test result",

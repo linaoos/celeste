@@ -68,7 +68,7 @@ const ru = {
   voiceFail: "Не удалось открыть голосовой режим.",
   listening: "Слушаю…",
   thinking: "Думаю…",
-  ownerOnly: "Чат облака доступен только владельцу проекта.",
+  ownerOnly: "Нужно войти, чтобы получить ответ.",
   chatError: "Не получилось получить ответ. Попробуйте ещё раз.",
   emptyLibrary: "Карточки и сохранённые факты появятся здесь.",
   emptyProjects: "Пока нет проектов. Создайте первый.",
@@ -82,6 +82,11 @@ const ru = {
   send: "Отправить",
   previewBanner: "Предпросмотр интерфейса без входа. Данные примерные.",
   confirmEmail: "Проверьте почту и подтвердите адрес, затем войдите.",
+  sendCode: "Получить код",
+  otpCode: "Код из письма",
+  otpSent: "Мы отправили код и ссылку для входа на почту.",
+  verifyCode: "Войти по коду",
+  usePassword: "Войти с паролем",
   missingConfig: "Задайте NEXT_PUBLIC_SUPABASE_URL и NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.",
 } as const;
 
@@ -153,7 +158,7 @@ const en: Record<keyof typeof ru, string> = {
   voiceFail: "Could not start voice mode.",
   listening: "Listening…",
   thinking: "Thinking…",
-  ownerOnly: "Cloud chat is limited to the project owner.",
+  ownerOnly: "Sign in to get a reply.",
   chatError: "Could not get a reply. Try again.",
   emptyLibrary: "Cards and saved facts will show up here.",
   emptyProjects: "No projects yet. Create the first one.",
@@ -167,6 +172,11 @@ const en: Record<keyof typeof ru, string> = {
   send: "Send",
   previewBanner: "Interface preview without sign-in. Sample data only.",
   confirmEmail: "Check your email, confirm the address, then sign in.",
+  sendCode: "Send code",
+  otpCode: "Code from email",
+  otpSent: "We sent a code and a sign-in link to your email.",
+  verifyCode: "Sign in with code",
+  usePassword: "Sign in with password",
   missingConfig: "Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.",
 };
 
