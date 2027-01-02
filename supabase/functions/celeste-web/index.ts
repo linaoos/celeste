@@ -109,7 +109,119 @@ const tools = [
       additionalProperties: false,
     },
   },
+  {
+    type: "function",
+    name: "send_to_bot",
+    description: "Hand a task to another bot of this user. Use the bot name. Do not hand the task back to yourself.",
+    parameters: {
+      type: "object",
+      properties: {
+        bot: { type: "string" },
+        task: { type: "string" },
+      },
+      required: ["bot", "task"],
+      additionalProperties: false,
+    },
+  },
 ];
+
+async function serviceRest(path: string, init: RequestInit = {}) {
+  const key = secretKey();
+  return fetch(env("SUPABASE_URL") + path, {
+    ...init,
+    headers: {
+      Authorization: "Bearer " + key,
+      apikey: key,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+async function runHandoff(userId: string, fromBot: string, toName: string, task: string, originChat: string, depth: number) {
+  const key = env("GROK_API_KEY");
+  const recent = await serviceRest(`/rest/v1/bot_handoffs?user_id=eq.${userId}&created_at=gte.${new Date(Date.now() - 3600000).toISOString()}&select=id`);
+  const recentRows = await recent.json();
+  if (depth >= 2 || (Array.isArray(recentRows) && recentRows.length >= 10)) {
+    return { status: "rejected", text: "Передача отклонена: слишком много передач или слишком глубокая цепочка." };
+  }
+  const settingsResponse = await serviceRest(`/rest/v1/settings?user_id=eq.${userId}&select=colleagues`);
+  const settings = await settingsResponse.json();
+  const colleagues = Array.isArray(settings?.[0]?.colleagues) ? settings[0].colleagues : [];
+  const target = colleagues.find((item: { name?: string; id?: string }) => String(item.name || "").toLowerCase() === toName.trim().toLowerCase());
+  if (!target?.id || target.id === fromBot) return { status: "rejected", text: "Такого бота нет." };
+  const inserted = await serviceRest("/rest/v1/bot_handoffs", {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId, from_bot: fromBot, to_bot: target.id, origin_chat: originChat || null, task: task.slice(0, 4000), status: "running", depth }),
+  });
+  const handoff = (await inserted.json())?.[0];
+  const chats = await serviceRest(`/rest/v1/web_chats?user_id=eq.${userId}&bot_id=eq.${target.id}&select=id&order=updated_at.desc&limit=1`);
+  let chatId = (await chats.json())?.[0]?.id as string | undefined;
+  if (!chatId) {
+    const created = await serviceRest("/rest/v1/web_chats", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, bot_id: target.id, title: target.name || "Бот", pinned: false }),
+    });
+    chatId = (await created.json())?.[0]?.id;
+  }
+  if (chatId) {
+    await serviceRest("/rest/v1/web_messages", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, chat_id: chatId, role: "user", kind: "text", content: task, payload: { handoff_id: handoff?.id ?? "" } }),
+    });
+  }
+  let answer = "Не получилось выполнить задачу.";
+  if (key) {
+    const model = await fetch("https://api.grok.com/v1/responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({
+        model: env("CELESTE_MODEL") || "grok-4.3",
+        store: false,
+        instructions: "Ты " + (target.name || "бот") + ". " + (target.instruction || target.role || "") + " Ответь по задаче коротко.",
+        input: task,
+        max_output_tokens: 800,
+      }),
+    });
+    const payload = await model.json();
+    if (model.ok && typeof payload?.output_text === "string" && payload.output_text.trim()) answer = payload.output_text.trim();
+  }
+  if (chatId) {
+    await serviceRest("/rest/v1/web_messages", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, chat_id: chatId, role: "assistant", kind: "text", content: answer, payload: { handoff_id: handoff?.id ?? "" } }),
+    });
+    await serviceRest(`/rest/v1/web_chats?id=eq.${chatId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ unread_count: 1, updated_at: new Date().toISOString() }),
+    });
+  }
+  if (originChat) {
+    await serviceRest("/rest/v1/web_messages", {
+      method: "POST",
+      body: JSON.stringify({
+        user_id: userId,
+        chat_id: originChat,
+        role: "assistant",
+        kind: "handoff",
+        content: answer,
+        payload: { from: colleagues.find((item: { id?: string; name?: string }) => item.id === fromBot)?.name || fromBot, to: target.name || toName, task, status: "done" },
+      }),
+    });
+    await serviceRest(`/rest/v1/web_chats?id=eq.${originChat}`, {
+      method: "PATCH",
+      body: JSON.stringify({ unread_count: 1, updated_at: new Date().toISOString() }),
+    });
+  }
+  if (handoff?.id) {
+    await serviceRest(`/rest/v1/bot_handoffs?id=eq.${handoff.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "done" }),
+    });
+  }
+  return { status: "done", text: answer, to: target.name || toName };
+}
 
 type MemoryRow = { id: string; content: string };
 
@@ -275,6 +387,19 @@ Deno.serve(async (req) => {
     const raw = await req.text();
     if (raw.length > 2_500_000) return reply({}, 413);
     const b = JSON.parse(raw);
+    if (b.handoff === true) {
+      const fromBot = typeof b.bot_id === "string" ? b.bot_id.slice(0, 40) : "";
+      const toName = typeof b.to_name === "string" ? b.to_name.slice(0, 40) : "";
+      const task = typeof b.task === "string" ? b.task.slice(0, 4000) : "";
+      const originChat = typeof b.chat_id === "string" ? b.chat_id : "";
+      const depth = typeof b.depth === "number" ? b.depth : 0;
+      if (!fromBot || !toName || !task) return reply({}, 400);
+      const work = runHandoff(String(user.id), fromBot, toName, task, originChat, depth);
+      const runtime = globalThis as { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } };
+      if (runtime.EdgeRuntime?.waitUntil) runtime.EdgeRuntime.waitUntil(work);
+      else await work;
+      return reply({ status: "queued", to: toName });
+    }
     const lang = b.language === "en" ? "English" : "Russian";
     const mate = typeof b.colleague === "string" ? b.colleague.slice(0, 24) : "Celeste";
     const role = typeof b.role === "string" ? b.role.slice(0, 40) : "";
@@ -323,6 +448,7 @@ Deno.serve(async (req) => {
       "Если пользователь просит регулярную задачу, сводку или напоминание, вызови schedule_routine и сохрани его. Для разового напоминания вроде «завтра в 9» передай schedule вида ONCE:YYYY-MM-DDTHH:MM. Для повтора передай cron. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +
       "Если во вложении есть текст файла, опирайся на этот текст. " +
       "Не добавляй в конце ответа список источников и не печатай маркеры [1], [2]. " +
+      "Если задачу лучше сделать другому боту пользователя, вызови send_to_bot. " +
       "Не вызывай инструменты телефона.";
 
     const callModel = (nextInput: unknown) => fetch("https://api.grok.com/v1/responses", {
@@ -425,6 +551,18 @@ Deno.serve(async (req) => {
               const listed = options.includes(other) ? options : [...options, other];
               const plain = [question.slice(0, 240), ...listed.map((option, index) => `${index + 1}. ${option}`)].join("\n");
               send({ delta: plain });
+              text = plain;
+              return true;
+            }
+          }
+          if (callName === "send_to_bot") {
+            const targetName = typeof args.bot === "string" ? args.bot.trim() : "";
+            const task = typeof args.task === "string" ? args.task.trim() : "";
+            const originChat = typeof b.chat_id === "string" ? b.chat_id : "";
+            if (targetName && task) {
+              const result = await runHandoff(String(user.id), botId, targetName, task, originChat, typeof b.depth === "number" ? b.depth : 0);
+              const plain = result.status === "rejected" ? result.text : `Передано: ${mate} → ${result.to || targetName}`;
+              send({ delta: plain, handoff: { to: result.to || targetName, task } });
               text = plain;
               return true;
             }

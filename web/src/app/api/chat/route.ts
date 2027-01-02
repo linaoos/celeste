@@ -12,14 +12,17 @@ export async function POST(request: Request) {
   const body = await request.text();
   if (body.length > 2_500_000) return Response.json({}, { status: 413 });
   let stream = false;
+  let handoff = false;
   try {
-    stream = JSON.parse(body)?.stream === true;
+    const parsed = JSON.parse(body);
+    stream = parsed?.stream === true;
+    handoff = parsed?.handoff === true;
   } catch {
     return Response.json({}, { status: 400 });
   }
 
   const upstream = await fetch(
-    `${supabaseUrl()}/functions/v1/${stream ? "celeste-web" : "celeste-chat"}`,
+    `${supabaseUrl()}/functions/v1/${stream || handoff ? "celeste-web" : "celeste-chat"}`,
     {
       method: "POST",
       headers: {

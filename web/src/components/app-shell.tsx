@@ -391,6 +391,30 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       const quoted = quote ? `> ${quote}\n\n${text}` : text;
       const prompt = fileText ? `${quoted}\n\n${fileText}` : quoted;
       setQuote("");
+      const mention = bots.find((item) => item.id !== bot.id && prompt.includes("@" + item.name));
+      if (mention && chatId) {
+        const card = await addMessage({
+          chat_id: chatId,
+          role: "assistant",
+          kind: "handoff",
+          content: prompt,
+          payload: { from: bot.name, to: mention.name, task: prompt, status: "queued" },
+        });
+        setMessages((prev) => [...prev, card]);
+        await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handoff: true, bot_id: bot.id, to_name: mention.name, task: prompt, chat_id: chatId, depth: 0 }),
+        });
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const rows = await listMessages(chatId);
+          setMessages(rows);
+          if (rows.some((item) => item.kind === "handoff" && item.payload.status === "done")) break;
+        }
+        setChats(await listChats());
+        return;
+      }
       await runTurn(chatId, prompt, attached, abortRef.current.signal);
       setChats(await listChats());
     } catch (error) {
@@ -431,6 +455,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       protocol: 2,
       routines: true,
       timezone: userTimezone(),
+      chat_id: chatId,
     }, signal, (partial) => {
       partialRef.current = partial;
       setMessages((prev) => {
@@ -828,6 +853,11 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
                     .then(() => listMessages(item.chat_id).then(setMessages));
                 }}
               />
+            ) : item.kind === "handoff" ? (
+              <div key={item.id} className="max-w-[92%] rounded-[18px] bg-panel px-4 py-3" data-testid="handoff-card">
+                <p className="text-[13px] text-mute">Передано: {String(item.payload.from || bot.name)} → {String(item.payload.to || "")}</p>
+                <p className="mt-1 text-[15px] leading-6">{item.content}</p>
+              </div>
             ) : item.kind === "routine" && item.payload.saved !== true ? (
               <RoutineCard
                 key={item.id}
