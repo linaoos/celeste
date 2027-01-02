@@ -216,8 +216,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
 
   function seedPreview() {
     setBots([
-      { id: "a", name: "Celeste", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
-      { id: "b", name: "Мира", role: "Поиск и исследования", accent: mascotAccent.mira, mascot: "mira", pinned: true },
+      { id: "a", name: "Celeste", role: "Помощник", instruction: "Ты Celeste. Помощник.", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
+      { id: "b", name: "Мира", role: "Поиск и исследования", instruction: "Ты Мира. Ищи и разбирай источники.", accent: mascotAccent.mira, mascot: "mira", pinned: true },
     ]);
     setActiveBot("b");
     setChats([
@@ -424,6 +424,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       language: lang,
       colleague: bot.name,
       role: bot.role,
+      instruction: bot.instruction,
+      bot_id: bot.id,
       image: images[0] ?? "",
       images,
       protocol: 2,
@@ -537,8 +539,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setMessages((prev) => [...prev.filter((item) => item.kind !== "stream"), row]);
   }
 
-  async function saveBotEdit(next: { name: string; mascot: MascotId; accent: string }) {
-    const updated = bots.map((item) => (item.id === bot.id ? { ...botWithMascot({ ...item, name: next.name }, next.mascot), accent: next.accent } : item));
+  async function saveBotEdit(next: { name: string; mascot: MascotId; accent: string; role: string; instruction: string }) {
+    const updated = bots.map((item) => (item.id === bot.id ? { ...botWithMascot({ ...item, name: next.name, role: next.role, instruction: next.instruction }, next.mascot), accent: next.accent } : item));
     setBots(updated);
     setSheet(null);
     if (!preview) await saveBots(updated);
@@ -550,11 +552,12 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
   }
 
-  async function addBot(next: { name: string; mascot: MascotId; accent: string }) {
+  async function addBot(next: { name: string; mascot: MascotId; accent: string; role: string; instruction: string }) {
     const created: Bot = {
       id: `bot-${crypto.randomUUID().slice(0, 8)}`,
       name: next.name,
-      role: "Помощник",
+      role: next.role,
+      instruction: next.instruction,
       accent: next.accent || mascotAccent[next.mascot],
       mascot: next.mascot,
       pinned: true,
@@ -574,9 +577,19 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
 
   async function removeBot(id: string) {
     if (bots.length < 2) return;
+    const previous = bots;
     const updated = bots.filter((item) => item.id !== id);
+    setDeleteError("");
     setBots(updated);
-    if (!preview) await saveBots(updated);
+    if (!preview) {
+      try {
+        await saveBots(updated);
+      } catch {
+        setBots(previous);
+        setDeleteError(t(lang, "deleteFail"));
+        return;
+      }
+    }
     if (activeBot === id) await openBot(updated[0].id, updated);
   }
 
@@ -933,9 +946,10 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         <BotSheet
           lang={lang}
           title={t(lang, "addBot")}
-          initialName="Нова"
+          initialName=""
           initialMascot={nextMascot(bots.map((item) => item.mascot))}
           initialAccent={mascotAccent[nextMascot(bots.map((item) => item.mascot))]}
+          allowEmptyName
           onClose={() => setSheet(null)}
           onSave={(next) => void addBot(next)}
         />
@@ -943,11 +957,17 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       {sheet === "edit" && (
         <BotSheet
           lang={lang}
-          title={t(lang, "nameAsk")}
+          title={t(lang, "botSettings")}
           initialName={bot.name}
           initialMascot={bot.mascot}
           initialAccent={bot.accent}
+          initialRole={bot.role}
+          initialInstruction={bot.instruction}
           onClose={() => setSheet(null)}
+          onMemory={() => {
+            setSheet(null);
+            router.push(`/memory?bot=${encodeURIComponent(bot.id)}`);
+          }}
           onSave={(next) => void saveBotEdit(next)}
         />
       )}

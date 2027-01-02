@@ -7,10 +7,15 @@ export type Bot = {
   id: BotId;
   name: string;
   role: string;
+  instruction: string;
   accent: string;
   mascot: MascotId;
   pinned: boolean;
 };
+
+export function defaultInstruction(name: string, role: string) {
+  return `Ты ${name}. ${role || "Помощник"}. Отвечай ясно, по делу и на языке пользователя. Помни устойчивые факты о человеке.`;
+}
 
 export type ChatRow = {
   id: string;
@@ -102,5 +107,5 @@ export function nextMascot(used: MascotId[]): MascotId {
 }
 
 export const defaultBots = (): Bot[] => [
-  { id: "a", name: "Селеста", role: "Помощник", accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
+  { id: "a", name: "Селеста", role: "Помощник", instruction: defaultInstruction("Селеста", "Помощник"), accent: mascotAccent.celeste, mascot: "celeste", pinned: true },
 ];
