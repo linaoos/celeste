@@ -78,6 +78,8 @@ export function describeSchedule(schedule: string, lang: "ru" | "en") {
   }
   const hours = cron.match(/^0 \*\/(\d+) \* \* \*$/);
   if (hours) return lang === "en" ? `Every ${hours[1]} hours` : `Каждые ${hours[1]} ч`;
+  const once = cron.match(/^ONCE:(.+)$/i);
+  if (once) return lang === "en" ? `Once at ${once[1].replace("T", " ")}` : `Один раз ${once[1].replace("T", " ")}`;
   return cron;
 }
 
