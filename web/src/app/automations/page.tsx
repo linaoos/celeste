@@ -273,6 +273,7 @@ function localizeError(error: string) {
   if (error === "rejected") return "Отклонено.";
   if (error === "daily limit") return "Лимит запусков на сегодня исчерпан.";
   if (error === "empty result") return "Пустой ответ.";
+  if (error === "credits" || error.startsWith("model 403") || error.includes("кредиты xAI")) return "Закончились кредиты xAI, пополните баланс…";
   if (error.startsWith("model ")) return "Модель вернула ошибку.";
   return error;
 }

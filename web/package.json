@@ -9,7 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
-    "test:unit": "node --experimental-strip-types --test src/lib/sources.test.ts"
+    "test:unit": "node --experimental-strip-types --test src/lib/sources.test.ts src/lib/study.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -28,6 +28,7 @@
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.3",
+    "ts-fsrs": "^6.0.1",
     "vaul": "^1.1.2",
     "zod": "^4.6.7",
     "zustand": "^5.1.1"
