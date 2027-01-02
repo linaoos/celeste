@@ -384,7 +384,23 @@ async function postMessage(userId: string, chatId: string, role: string, kind: s
   const chats = await select<Array<{ unread_count: number }>>("web_chats?id=eq." + chatId + "&select=unread_count");
   const unread = (chats[0]?.unread_count ?? 0) + 1;
   await patch("web_chats?id=eq." + chatId, { unread_count: unread, updated_at: new Date().toISOString() });
+  if (payload.routine_id) await deliverTelegram(userId, content);
   return row.id;
+}
+
+async function deliverTelegram(userId: string, content: string) {
+  const rows = await select<Array<{ id: string; external_chat_id: string | null; deliver_routines: boolean; status: string }>>(
+    "connections?user_id=eq." + userId + "&provider=eq.telegram&select=id,external_chat_id,deliver_routines,status",
+  );
+  const connection = rows[0];
+  if (!connection || connection.status !== "connected" || !connection.deliver_routines || !connection.external_chat_id) return;
+  const token = await rpc<string | null>("read_connection_token", { p_connection: connection.id });
+  if (!token) return;
+  await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: connection.external_chat_id, text: content.slice(0, 3500) }),
+  });
 }
 
 function needsApproval(method: string, required: boolean) {
