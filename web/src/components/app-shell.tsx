@@ -7,7 +7,7 @@ import { z } from "zod";
 import { BotSheet, botWithMascot } from "./bot-sheet";
 import { Composer } from "./composer";
 import { Mascot, type MascotMood } from "./mascot";
-import { ArtifactPanel, isVisibleMessage, Lightbox, MessageView } from "./message-view";
+import { isVisibleMessage, Lightbox, MessageView } from "./message-view";
 import { SourcesPanel } from "./sources-pill";
 import { readSources, type SourceRef } from "@/lib/sources";
 import { ApprovalCard } from "./approval-card";
@@ -23,7 +23,6 @@ import {
   botsFromSettings,
   createChat,
   deleteChat,
-  deleteMessages,
   listChats,
   listMessages,
   loadSettings,
@@ -75,15 +74,15 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
   const [ready, setReady] = useState(preview);
   const [voiceNote, setVoiceNote] = useState<VoiceNote>({ kind: "idle" });
   const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [copyId, setCopyId] = useState<string | null>(null);
   const [quote, setQuote] = useState("");
   const [quoteAt, setQuoteAt] = useState<{ top: number; left: number } | null>(null);
   const [openSources, setOpenSources] = useState<SourceRef[] | null>(null);
   const [lightbox, setLightbox] = useState("");
-  const [artifact, setArtifact] = useState("");
   const [sheet, setSheet] = useState<"add" | "edit" | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const [workState, setWorkState] = useState<WorkState>("thinking");
   const [liveSteps, setLiveSteps] = useState<WorkStep[]>([]);
   const notifyAt = useRef(0);
@@ -124,6 +123,16 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       note.onclick = () => window.focus();
     });
   }, [chats, activeChat, preview, lang]);
+
+  useEffect(() => {
+    function hideCopy(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-copy-root]")) return;
+      setCopyId(null);
+    }
+    document.addEventListener("pointerdown", hideCopy);
+    return () => document.removeEventListener("pointerdown", hideCopy);
+  }, []);
 
   useEffect(() => {
     function placeQuote() {
@@ -280,11 +289,11 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     setQuestion(null);
   }
 
-  async function send(text: string, file?: File) {
+  async function send(text: string, files?: File[]) {
     if (busy) return;
-    const attached = file ?? pendingFile ?? undefined;
-    setPendingFile(null);
-    if (!text.trim() && !attached) return;
+    const attached = (files?.length ? files : pendingFiles).slice(0, 10);
+    setPendingFiles([]);
+    if (!text.trim() && attached.length === 0) return;
     setBusy(true);
     setQuestion(null);
     partialRef.current = "";
@@ -295,15 +304,22 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     stepsRef.current = [];
     abortRef.current = new AbortController();
     try {
-      let fileText = "";
-      if (attached) fileText = await readAttachmentText(attached).catch(() => "");
+      const fileTexts = await Promise.all(attached.map(async (file) => {
+        const body = await readAttachmentText(file).catch(() => "");
+        return body ? `Файл ${file.name}:\n${body}` : "";
+      }));
+      const fileText = fileTexts.filter(Boolean).join("\n\n");
       if (preview) {
         const userId = crypto.randomUUID();
         const replyId = crypto.randomUUID();
         const payload: Record<string, unknown> = {};
-        if (attached?.type.startsWith("image/")) payload.image = await fileToDataUrl(attached);
-        if (attached) payload.name = attached.name;
-        setMessages((prev) => [...prev, { ...msg(userId, "p", "user", attached ? "file" : "text", text), payload }]);
+        const images = await Promise.all(attached.filter((file) => file.type.startsWith("image/")).map((file) => fileToDataUrl(file)));
+        if (images.length) {
+          payload.images = images;
+          payload.image = images[0];
+        }
+        if (attached[0]) payload.name = attached.map((file) => file.name).join(", ");
+        setMessages((prev) => [...prev, { ...msg(userId, "p", "user", attached.length ? "file" : "text", text), payload }]);
         const full = t(lang, "previewReply");
         setMessages((prev) => [...prev, msg(replyId, "p", "assistant", "text", "")]);
         for (let i = 1; i <= full.length; i += 3) {
@@ -340,28 +356,40 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
       }
       const payload: Record<string, unknown> = {};
       if (quote) payload.quote = quote;
-      if (attached) {
-        payload.name = attached.name;
-        payload.mime = attached.type;
-        try {
-          const stored = await uploadUserFile(attached);
-          payload.path = stored.path;
-          payload.url = stored.url;
-          if (attached.type.startsWith("image/")) payload.image = stored.url;
-        } catch {
-          if (attached.type.startsWith("image/")) payload.image = await fileToDataUrl(attached);
+      if (attached.length) {
+        const storedFiles: Array<{ name: string; url: string; mime: string }> = [];
+        const images: string[] = [];
+        for (const file of attached) {
+          try {
+            const stored = await uploadUserFile(file);
+            storedFiles.push({ name: file.name, url: stored.url, mime: file.type });
+            if (file.type.startsWith("image/")) images.push(stored.url);
+          } catch {
+            if (file.type.startsWith("image/")) images.push(await fileToDataUrl(file));
+            storedFiles.push({ name: file.name, url: "", mime: file.type });
+          }
+        }
+        payload.files = storedFiles;
+        payload.name = attached.map((file) => file.name).join(", ");
+        payload.mime = attached[0]?.type ?? "";
+        if (images.length) {
+          payload.images = images;
+          payload.image = images[0];
+          payload.url = images[0];
+        } else if (storedFiles[0]?.url) {
+          payload.url = storedFiles[0].url;
         }
       }
       const user = await addMessage({
         chat_id: chatId,
         role: "user",
-        kind: attached ? "file" : "text",
+        kind: attached.length ? "file" : "text",
         content: text,
         payload,
       });
       setMessages((prev) => [...prev, user]);
       const quoted = quote ? `> ${quote}\n\n${text}` : text;
-      const prompt = fileText ? `${quoted}\n\nФайл ${attached?.name}:\n${fileText}` : quoted;
+      const prompt = fileText ? `${quoted}\n\n${fileText}` : quoted;
       setQuote("");
       await runTurn(chatId, prompt, attached, abortRef.current.signal);
       setChats(await listChats());
@@ -381,7 +409,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     }
   }
 
-  async function runTurn(chatId: string, text: string, file: File | undefined, signal: AbortSignal) {
+  async function runTurn(chatId: string, text: string, files: File[], signal: AbortSignal) {
     const history = [...messages, { content: text, role: "user" as const, payload: {} }]
       .slice(-12)
       .map((item) => {
@@ -390,14 +418,14 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         return `${item.role}: ${cited}`;
       })
       .join("\n");
-    let image = "";
-    if (file && file.type.startsWith("image/")) image = await fileToJpeg(file);
+    const images = await Promise.all(files.filter((file) => file.type.startsWith("image/")).slice(0, 10).map((file) => fileToJpeg(file, files.filter((item) => item.type.startsWith("image/")).length)));
     const streamed = await askCloudStream({
       input: history,
       language: lang,
       colleague: bot.name,
       role: bot.role,
-      image,
+      image: images[0] ?? "",
+      images,
       protocol: 2,
       routines: true,
       timezone: userTimezone(),
@@ -552,70 +580,6 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
     if (activeBot === id) await openBot(updated[0].id, updated);
   }
 
-  async function commitEdit(item: MessageRow, next: string) {
-    setEditingId(null);
-    if (busy) {
-      abortRef.current?.abort();
-      setBusy(false);
-    }
-    const index = messages.findIndex((row) => row.id === item.id);
-    const tail = messages.slice(index);
-    if (preview) {
-      setMessages(messages.slice(0, index));
-      await send(next);
-      return;
-    }
-    await updateMessage(item.id, next);
-    await deleteMessages(tail.slice(1).map((row) => row.id));
-    setMessages(messages.slice(0, index).concat({ ...item, content: next }));
-    setBusy(true);
-    abortRef.current = new AbortController();
-    try {
-      await runTurn(item.chat_id, next, undefined, abortRef.current.signal);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function regenerate(item: MessageRow) {
-    if (busy) {
-      abortRef.current?.abort();
-      setBusy(false);
-    }
-    const index = messages.findIndex((row) => row.id === item.id);
-    const previousUser = [...messages.slice(0, index)].reverse().find((row) => row.role === "user");
-    if (!previousUser) return;
-    const tail = messages.slice(index);
-    if (preview) {
-      setMessages(messages.slice(0, index));
-      await send(previousUser.content);
-      return;
-    }
-    await deleteMessages(tail.map((row) => row.id));
-    setMessages(messages.slice(0, index));
-    setBusy(true);
-    abortRef.current = new AbortController();
-    try {
-      const cited = typeof previousUser.payload.quote === "string" ? `> ${previousUser.payload.quote}\n\n${previousUser.content}` : previousUser.content;
-    await runTurn(item.chat_id, cited, undefined, abortRef.current.signal);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function rateMessage(item: MessageRow, value: "up" | "down") {
-    const feedback = item.payload.feedback === value ? null : value;
-    const payload = { ...item.payload, feedback };
-    setMessages((prev) => prev.map((row) => (row.id === item.id ? { ...row, payload } : row)));
-    if (!preview) await updateMessage(item.id, item.content, payload);
-  }
-
-  async function saveMessage(item: MessageRow) {
-    const payload = { ...item.payload, saved: true };
-    setMessages((prev) => prev.map((row) => (row.id === item.id ? { ...row, payload } : row)));
-    if (!preview) await updateMessage(item.id, item.content, payload);
-  }
-
   function stopDictation() {
     window.clearTimeout(listenTimer.current);
     speechRef.current?.stop();
@@ -767,12 +731,22 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           if (!preview) void updateChat(id, { title });
         }}
         onDeleteChat={(id) => {
+          const previousChats = chats;
+          const previousActive = activeChat;
+          const previousMessages = messages;
+          setDeleteError("");
           setChats(chats.filter((item) => item.id !== id));
           if (activeChat === id) {
             setActiveChat(null);
             setMessages([]);
           }
-          if (!preview) void deleteChat(id);
+          if (preview) return;
+          void deleteChat(id).catch(() => {
+            setChats(previousChats);
+            setActiveChat(previousActive);
+            setMessages(previousMessages);
+            setDeleteError(t(lang, "deleteFail"));
+          });
         }}
         onPickChat={(id) => {
           const chat = chats.find((item) => item.id === id);
@@ -824,6 +798,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           </button>
         </header>
         <div className="px-4 text-center text-[13px] text-mute" data-testid="chat-stamp">{stamp}</div>
+        {deleteError && <p className="px-4 text-center text-[13px] text-[#ff7a6e]" data-testid="delete-error">{deleteError}</p>}
         <div ref={scroller} className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col space-y-4 overflow-auto px-4 py-4 pb-28">
           {visible.filter((item) => !(question && item.kind === "question" && item.content === question.title)).map((item) => (
             item.kind === "approval" ? (
@@ -864,14 +839,8 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
               <MessageView
                 lang={lang}
                 item={item}
-                editing={editingId === item.id}
-                onEdit={(row) => setEditingId(row.id)}
-                onSaveEdit={(row, text) => void commitEdit(row, text)}
-                onCancelEdit={() => setEditingId(null)}
-                onRegenerate={(row) => void regenerate(row)}
-                onSave={(row) => void saveMessage(row)}
-                onFeedback={(row, value) => void rateMessage(row, value)}
-                onPreview={setArtifact}
+                copyOpen={copyId === item.id}
+                onCopyToggle={() => setCopyId((current) => (current === item.id ? null : item.id))}
                 onImage={setLightbox}
                 onSources={setOpenSources}
                 accent={bot.accent}
@@ -924,12 +893,16 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
           disabled={busy}
           busy={busy}
           listening={voiceNote.kind === "listening"}
-          pendingFile={pendingFile}
+          pendingFiles={pendingFiles}
           quote={quote}
           onClearQuote={() => setQuote("")}
-          onSend={(text, file) => void send(text, file)}
-          onAttach={(file) => setPendingFile(file)}
-          onClearFile={() => setPendingFile(null)}
+          onSend={(text, files) => void send(text, files)}
+          onAttach={(files) => setPendingFiles((current) => [...current, ...files].slice(0, 10))}
+          onRemoveFile={(index) => setPendingFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+          onPreviewFile={(file) => {
+            if (!file.type.startsWith("image/")) return;
+            void fileToDataUrl(file).then(setLightbox);
+          }}
           onInteract={() => setVoiceNote({ kind: "idle" })}
           onMic={() => startDictation()}
           onStop={() => abortRef.current?.abort()}
@@ -955,8 +928,7 @@ export function AppShell({ preview = false }: { preview?: boolean }) {
         </button>
       )}
       {openSources && <SourcesPanel lang={lang} sources={openSources} onClose={() => setOpenSources(null)} />}
-      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} downloadLabel={t(lang, "download")} />}
-      {artifact && <ArtifactPanel lang={lang} code={artifact} onClose={() => setArtifact("")} />}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox("")} downloadLabel={t(lang, "download")} closeLabel={t(lang, "close")} />}
       {sheet === "add" && (
         <BotSheet
           lang={lang}
@@ -1047,14 +1019,22 @@ function msg(
   return { id, chat_id, role, kind, content, payload: {}, created_at: new Date().toISOString() };
 }
 
-async function fileToJpeg(file: File) {
+async function fileToJpeg(file: File, count = 1) {
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
+  const maxSide = count > 4 ? 640 : count > 1 ? 768 : 1024;
+  const longest = Math.max(bitmap.width, bitmap.height, 1);
+  const scale = longest < 32 ? 32 / longest : Math.min(1, maxSide / longest);
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.7).split(",")[1] ?? "";
+  let quality = count > 4 ? 0.55 : 0.7;
+  let data = canvas.toDataURL("image/jpeg", quality).split(",")[1] ?? "";
+  while (data.length > 360000 && quality > 0.4) {
+    quality -= 0.1;
+    data = canvas.toDataURL("image/jpeg", quality).split(",")[1] ?? "";
+  }
+  return data;
 }
 
 async function fileToDataUrl(file: File) {

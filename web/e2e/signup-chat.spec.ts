@@ -155,7 +155,7 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
     mimeType: "text/plain",
     buffer: Buffer.from("Секретный код из файла: ORBIT-42"),
   });
-  await expect(page.getByTestId("pending-file")).toContainText("notes.txt");
+  await expect(page.getByTestId("pending-file")).toBeVisible();
   await page.getByPlaceholder("Напишите сообщение…").fill("Какой код написан в файле? Ответь только кодом.");
   await page.getByLabel("Отправить").click();
   await expect(page.getByTestId("assistant-message").last()).toContainText("ORBIT-42", { timeout: 60_000 });
@@ -165,7 +165,7 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await expect(page.getByTestId("generated-image")).toBeVisible({ timeout: 90_000 });
   await page.getByTestId("generated-image").click();
   await expect(page.getByRole("link", { name: "Скачать" })).toBeVisible();
-  await page.locator(".fixed.inset-0").getByRole("button", { name: "×" }).click();
+  await page.locator(".fixed.inset-0").getByRole("button", { name: "Закрыть" }).click();
 
   await page.getByPlaceholder("Напишите сообщение…").fill("Спроси меня, какой чай я люблю, и предложи варианты карточкой.");
   await page.getByLabel("Отправить").click();
@@ -184,9 +184,11 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await expect(page.getByText("Слушаю")).toHaveCount(0, { timeout: 16_000 });
   await expect(page.getByText("Не удалось открыть голосовой режим")).toHaveCount(0);
 
-  await page.getByTestId("edit-message").last().click();
-  await expect(page.getByTestId("edit-input")).toBeVisible();
-  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.getByTestId("copy-message")).toHaveCount(0);
+  await page.getByTestId("user-bubble").last().click();
+  await expect(page.getByTestId("copy-message")).toBeVisible();
+  await page.getByPlaceholder("Напишите сообщение…").click();
+  await expect(page.getByTestId("copy-message")).toHaveCount(0);
 
   await page.getByLabel("Меню").click();
   await page.getByRole("dialog").getByLabel("Удалить чат").click();
@@ -197,7 +199,8 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
 
   await page.getByPlaceholder("Напишите сообщение…").fill("Сделай простую HTML-анимацию: прыгающий мячик");
   await page.getByLabel("Отправить").click();
-  await expect(page.getByRole("button", { name: "Превью" })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId("live-preview")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId("file-card")).toBeVisible();
   await expect(page.getByText("не могу создавать или возвращать HTML")).toHaveCount(0);
 
   await page.getByPlaceholder("Напишите сообщение…").fill("Напиши очень длинный рассказ на 400 слов про море.");
@@ -208,4 +211,21 @@ test("attachments, drawing, questions, mic, edit, and delete", async ({ page }) 
   await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last()).first()).toBeVisible({ timeout: 15_000 });
   await page.reload();
   await expect(page.getByText("Остановлено").or(page.getByTestId("assistant-message").last()).first()).toBeVisible({ timeout: 15_000 });
+});
+
+test("composer keeps ten attachments and the sidebar scrolls", async ({ page }) => {
+  await signUp(page);
+  await page.getByRole("button", { name: "Пропустить" }).click();
+  await page.waitForURL(/\/chat/);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  await page.getByTestId("file-input").setInputFiles(
+    Array.from({ length: 10 }, (_, index) => ({ name: `shot-${index + 1}.png`, mimeType: "image/png", buffer: png })),
+  );
+  await expect(page.getByTestId("pending-file").locator("img")).toHaveCount(10);
+  await expect(page.getByLabel("Открыть").first()).toBeVisible();
+  await page.getByLabel("Меню").click();
+  const scroller = page.getByRole("dialog").getByTestId("sidebar-scroll");
+  await expect(scroller).toBeVisible();
+  const overflow = await scroller.evaluate((node) => getComputedStyle(node).overflowY);
+  expect(overflow === "auto" || overflow === "scroll").toBeTruthy();
 });

@@ -118,9 +118,20 @@ export async function updateChat(id: string, patch: Partial<Pick<ChatRow, "title
   await supabase.from("web_chats").update(patch).eq("id", id);
 }
 
-export async function deleteChat(id: string) {
+async function requireSession() {
   const supabase = createClient();
-  await supabase.from("web_chats").delete().eq("id", id);
+  const current = await supabase.auth.getSession();
+  if (current.data.session) return supabase;
+  const refreshed = await supabase.auth.refreshSession();
+  if (!refreshed.data.session) throw new Error("auth");
+  return supabase;
+}
+
+export async function deleteChat(id: string) {
+  const supabase = await requireSession();
+  const { data, error } = await supabase.from("web_chats").delete().eq("id", id).select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("missing");
 }
 
 export async function signStoredFile(path: string) {
@@ -158,7 +169,8 @@ export async function searchMessageChatIds(query: string): Promise<string[]> {
   if (!needle) return [];
   const supabase = createClient();
   const { data } = await supabase.from("web_messages").select("chat_id").ilike("content", `%${needle}%`).limit(80);
-  return [...new Set((data ?? []).map((row: { chat_id: string }) => row.chat_id))];
+  const ids = ((data ?? []) as Array<{ chat_id: string }>).map((row) => row.chat_id);
+  return [...new Set(ids)];
 }
 
 export async function listLibraryMessages(): Promise<MessageRow[]> {
@@ -170,7 +182,7 @@ export async function listLibraryMessages(): Promise<MessageRow[]> {
     .limit(200);
   const rows = await withFreshFiles(z.array(messageSchema).parse(data ?? []));
   return rows.filter((row) => {
-    const saved = row.payload.saved === true;
+    const saved = (row.payload as Record<string, unknown>).saved === true;
     return saved || row.kind === "image" || row.kind === "file";
   });
 }
@@ -204,8 +216,9 @@ export async function updateMessage(id: string, content: string, payload?: Recor
 
 export async function deleteMessages(ids: string[]) {
   if (!ids.length) return;
-  const supabase = createClient();
-  await supabase.from("web_messages").delete().in("id", ids);
+  const supabase = await requireSession();
+  const { error } = await supabase.from("web_messages").delete().in("id", ids);
+  if (error) throw error;
 }
 
 export async function askCloud(body: Record<string, unknown>, signal?: AbortSignal) {

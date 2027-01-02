@@ -158,7 +158,7 @@ Deno.serve(async (req) => {
     const key = env("GROK_API_KEY");
     if (!key) return reply({ error: "not configured" }, 503);
     const raw = await req.text();
-    if (raw.length > 900000) return reply({}, 413);
+    if (raw.length > 2_500_000) return reply({}, 413);
     const b = JSON.parse(raw);
     const lang = b.language === "en" ? "English" : "Russian";
     const mate = typeof b.colleague === "string" ? b.colleague.slice(0, 24) : "Celeste";
@@ -171,12 +171,16 @@ Deno.serve(async (req) => {
     const routines = b.routines === true;
     const timezone = typeof b.timezone === "string" && b.timezone.length < 64 ? b.timezone : "Europe/Moscow";
     const image = typeof b.image === "string" && b.image.length < 400000 ? b.image : "";
-    const payloadInput = image
+    const images = Array.isArray(b.images)
+      ? b.images.filter((item: unknown): item is string => typeof item === "string" && item.length > 0 && item.length < 400000).slice(0, 10)
+      : [];
+    if (!images.length && image) images.push(image);
+    const payloadInput = images.length
       ? [{
         role: "user",
         content: [
           { type: "input_text", text: input },
-          { type: "input_image", image_url: "data:image/jpeg;base64," + image },
+          ...images.map((item: string) => ({ type: "input_image", image_url: "data:image/jpeg;base64," + item })),
         ],
       }]
       : input;
@@ -197,7 +201,9 @@ Deno.serve(async (req) => {
           ". Не смешивай языки и не оставляй отдельные слова на другом языке. " +
           "Пиши обычным текстом или Markdown. " +
           "Если пользователь просит нарисовать картинку или сгенерировать изображение, вызови generate_image. Для картинки не используй HTML, CSS, SVG или ASCII. " +
-          "Если пользователь просит HTML-анимацию, HTML-пример или код страницы, верни один блок ```html с полной рабочей страницей. Не отказывайся от HTML, когда просят анимацию или пример. " +
+          "Если пользователь просит код, оформи его как файл: короткое имя, язык и полное содержимое в одном блоке Markdown. " +
+          "Если пользователь просит HTML-анимацию, CSS, canvas, SVG, JavaScript или небольшое React-демо, верни один блок ```html с полной рабочей страницей, которая запускается сразу. Для React подключи React с CDN внутри этой страницы. Не проси отдельную кнопку запуска и не отказывайся от HTML, когда просят анимацию или пример. " +
+          "Если пользователь прислал несколько изображений, учти каждое из них. " +
           "Если нужно выбрать один вариант, вызови ask_question и передай варианты. Не печатай список A) B) C) обычным текстом. " +
           "Если последнее сообщение пользователя уже отвечает на твой вопрос, не задавай тот же вопрос снова: продолжи и ответь по существу. " +
           "Если пользователь просит регулярную задачу, сводку или напоминание по расписанию, вызови create_routine. Часовой пояс пользователя: " + timezone + ". Минимальный интервал 15 минут. " +

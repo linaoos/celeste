@@ -47,6 +47,17 @@ body {
   overflow: hidden;
 }
 
+button,
+a,
+input,
+textarea {
+  transition: background-color 160ms ease, color 160ms ease, opacity 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
 * {
   -webkit-tap-highlight-color: transparent;
 }

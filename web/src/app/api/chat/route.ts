@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   if (!token) return Response.json({ error: "auth" }, { status: 401 });
 
   const body = await request.text();
-  if (body.length > 900000) return Response.json({}, { status: 413 });
+  if (body.length > 2_500_000) return Response.json({}, { status: 413 });
   let stream = false;
   try {
     stream = JSON.parse(body)?.stream === true;

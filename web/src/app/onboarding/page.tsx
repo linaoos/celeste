@@ -116,7 +116,6 @@ export default function OnboardingPage() {
           accent={bot.accent}
           onSend={(text) => void answer(text)}
           onAttach={() => undefined}
-          onClearFile={() => undefined}
           onMic={() => undefined}
           onVoice={() => undefined}
         />
